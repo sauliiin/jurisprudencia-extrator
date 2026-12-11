@@ -92,7 +92,8 @@ Configuração, toda fora do Git:
 | Outra fonte de autos | `FONTE_AUTOS=pasta:/caminho/dos/pdfs` |
 | Pasta do site que recebe o JSONL | `SITE_DIR` (padrão: `../jurisprudencia-juntas`) |
 
-Atualização completa (organização, votos novos, links públicos, pareceres e legislação):
+Atualização completa (organização, votos novos, links públicos, pareceres e legislação), com o
+Python do `.venv` se ele existir:
 
 ```bash
 ./atualizar.sh

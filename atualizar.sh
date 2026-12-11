@@ -7,6 +7,13 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+# As dependências do pipeline ficam no .venv do extrator; sem ele, usa o python3 do ambiente.
+if [ -x .venv/bin/python ]; then
+  PY=.venv/bin/python
+else
+  PY=python3
+fi
+
 # Login da fonte de autos (SIF_USER, SIF_PASS) no .env, fora do Git.
 if [ -f .env ]; then
   set -a
@@ -28,18 +35,18 @@ SITE_DIR="$(cd "$SITE_DIR" && pwd)"
 PASTA_PUBLICA_VOTOS="1LW-tLhZfsc8l1-vBFqrFK86rtuUPIDer"
 
 echo "== 1/5 Organizando votos por lei/ato (baixar_e_organizar_por_ato.py) =="
-python3 -u baixar_e_organizar_por_ato.py --continuar
+"$PY" -u baixar_e_organizar_por_ato.py --continuar
 
 echo
 echo "== 2/5 Atualizando acervo público de votos (preparar_acervo_publico.py) =="
-python3 -u preparar_acervo_publico.py --buscar-novos
+"$PY" -u preparar_acervo_publico.py --buscar-novos
 
 echo
 echo "== 3/5 Atualizando links públicos do Drive (atualizar_links_drive_publico.py) =="
 # Retorna 1 quando há arquivos ainda sem link público (normal: eles continuam pesquisáveis
 # até serem sincronizados com a pasta pública). Não é motivo para abortar a atualização.
 set +e
-python3 -u atualizar_links_drive_publico.py "$PASTA_PUBLICA_VOTOS"
+"$PY" -u atualizar_links_drive_publico.py "$PASTA_PUBLICA_VOTOS"
 status=$?
 set -e
 if [ "$status" -ne 0 ]; then
@@ -48,12 +55,12 @@ fi
 
 echo
 echo "== 4/5 Atualizando pareceres (preparar_pareceres.py) =="
-python3 -u preparar_pareceres.py
+"$PY" -u preparar_pareceres.py
 
 echo
 echo "== 5/5 Atualizando legislação (preparar_pareceres.py --legislacao) =="
 # Texto inteiro, filtro por norma, redação revogada marcada e divisão em artigos.
-python3 -u preparar_pareceres.py --legislacao
+"$PY" -u preparar_pareceres.py --legislacao
 
 echo
 echo "Extrator concluído: JSONL e marco atualizados em $SITE_DIR."
