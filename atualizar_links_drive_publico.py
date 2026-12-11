@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from baixar_e_organizar_por_ato import FOLDER_MIME, _load_creds, _new_service
+from caminhos import no_site
 
 MARCO_DEFAULT = "marco_atualizacao.json"
 
@@ -160,7 +161,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    jsonl_path = Path(args.jsonl)
+    jsonl_path = no_site(args.jsonl)
     if not jsonl_path.exists():
         print(f"JSONL não encontrado: {jsonl_path}")
         return 2
@@ -171,7 +172,7 @@ def main() -> int:
     total, matched, duplicates = atualizar_jsonl(jsonl_path, by_name, _nomes_locais(Path(args.indice)))
 
     missing = total - matched
-    marco_path = Path(args.marco)
+    marco_path = no_site(args.marco)
     marco = _read_json(marco_path)
     counts = dict(marco.get("counts") or {})
     counts["jsonl_registros"] = total

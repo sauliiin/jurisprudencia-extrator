@@ -2,7 +2,7 @@
 """
 Mapeia os autos ja enviados ao Drive.
 
-Par do baixar_autos_sif.py. Rode DEPOIS de subir a pasta Autos/ no Drive.
+Par do baixar_autos.py. Rode DEPOIS de subir a pasta Autos/ no Drive.
 Nao faz upload e nao precisa de escopo de escrita: usa o token.json readonly
 que o projeto ja tem.
 
@@ -22,17 +22,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from collections import defaultdict
 from pathlib import Path
 
 from googleapiclient.discovery import build
 
-from baixar_e_organizar_por_ato import _load_creds
-
 RAIZ = Path(__file__).resolve().parents[2]
-VOTOS = RAIZ / "site_data" / "votos.jsonl"
-MANIFEST = RAIZ / "site_publico" / "Autos" / "manifest.json"
+sys.path.insert(0, str(RAIZ))
+
+from baixar_e_organizar_por_ato import _load_creds  # noqa: E402  (ficam na raiz do projeto)
+from caminhos import AUTOS_DO_SITE, SITE_DATA  # noqa: E402
+
+VOTOS = SITE_DATA / "votos.jsonl"
+MANIFEST = AUTOS_DO_SITE / "manifest.json"
 FOLDER_MIME = "application/vnd.google-apps.folder"
 
 # Pasta "Autos" dentro de "JURISPRUDÊNCIA - Todas decisões de 1ª e 2ª instâncias

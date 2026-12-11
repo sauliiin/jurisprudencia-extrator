@@ -5,14 +5,16 @@ Cria um acervo bruto sem duplicar votos por ato e gera um índice de busca.
 Entrada principal: pipeline_cache.db, preenchido pelo pipeline
 baixar_e_organizar_por_ato.py. Para cada arquivo descoberto no Drive, este
 script baixa uma cópia única em votos_brutos/<instancia>/, extrai o texto do
-voto, consulta todos os autos citados no SIF e salva:
+voto, consulta todos os autos citados no SIF legado (fonte_autos.py) e salva:
 
   - indice_busca.db: SQLite com FTS5 para busca textual.
   - site_data/votos.jsonl: um registro JSON por voto, pronto para alimentar
     um site público/estático.
 
 O voto é indexado uma vez, mas pode ter vários autos, cada auto com autuado,
-infração, dispositivo legal transgredido e lei.
+infração, dispositivo legal transgredido e lei. Auto que o índice já conhece não
+é consultado de novo. A decisão que cita autos, mas nenhum deles está no SIF
+legado, fica de fora do acervo (vai para os pulados).
 """
 
 from __future__ import annotations
@@ -32,15 +34,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pdfplumber
-import requests
 
 from baixar_e_organizar_por_ato import (
     _DECISAO_RE,
     AUTO_RE,
-    AUTO_URL,
-    LOGIN_PASS,
-    LOGIN_URL,
-    LOGIN_USER,
     TIPO_MIME,
     CacheDB,
     DownloadItem,
@@ -60,8 +57,11 @@ from baixar_e_organizar_por_ato import (
     is_2a,
     motivo_documento_de_sessao_nao_decisao,
 )
+from caminhos import no_site
+from fonte_autos import ErroFonteAutos, FonteDeAutos, carregar_fonte
 
 MARCO_DEFAULT = "marco_atualizacao.json"
+MOTIVO_FORA_DO_LEGADO = "autos fora do SIF legado"
 PUBLIC_DRIVE_FIELDS = (
     "drive_file_id_publico",
     "drive_view_url",
@@ -693,6 +693,7 @@ class IndexStore:
             self.con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
 
     def get_auto(self, numero: str) -> AutoInfo | None:
+        """O auto já consultado: do cache de autos ou, na falta, de uma decisão já indexada."""
         with self._lock:
             row = self.con.execute(
                 """
@@ -704,6 +705,24 @@ class IndexStore:
                 """,
                 (numero,),
             ).fetchone()
+            if not row or not row[8]:
+                # O cache de autos não volta quando o índice é restaurado do JSONL, mas os autos
+                # das decisões voltam. A 2ª instância costuma citar o auto da 1ª.
+                row = (
+                    self.con.execute(
+                        """
+                        SELECT numero, idn, tipo, autuado, infracao,
+                               dispositivo_legal_transgredido, local_constatacao,
+                               lei, pdf_encontrado
+                          FROM autos
+                         WHERE numero = ? AND pdf_encontrado = 1
+                         ORDER BY autuado <> '' DESC, infracao <> '' DESC
+                         LIMIT 1
+                        """,
+                        (numero,),
+                    ).fetchone()
+                    or row
+                )
         if not row:
             return None
         return AutoInfo(
@@ -966,33 +985,12 @@ class IndexStore:
 
 
 class AutoClient:
-    def __init__(self, store: IndexStore, rate: float):
+    def __init__(self, store: IndexStore, rate: float, fonte: FonteDeAutos | None = None):
         self.store = store
-        self._session: requests.Session | None = None
-        self._session_lock = threading.Lock()
+        self.fonte = fonte or carregar_fonte()
         self._throttle_lock = threading.Lock()
         self._last = 0.0
         self._interval = 1.0 / max(rate, 0.1)
-
-    def _session_(self) -> requests.Session:
-        with self._session_lock:
-            if self._session is None:
-                session = requests.Session()
-                session.headers["User-Agent"] = "Mozilla/5.0"
-                try:
-                    session.post(
-                        LOGIN_URL,
-                        data={
-                            "login": LOGIN_USER,
-                            "password": LOGIN_PASS,
-                            "Button_DoLogin": "Login",
-                        },
-                        timeout=30,
-                    ).raise_for_status()
-                except Exception as exc:
-                    print(f"[SIF] login: {exc}", flush=True)
-                self._session = session
-            return self._session
 
     def _throttle(self) -> None:
         with self._throttle_lock:
@@ -1005,22 +1003,16 @@ class AutoClient:
         numero = f"{idn}{tipo}"
         if not refresh:
             cached = self.store.get_auto(numero)
-            if cached:
+            # Auto que não tinha PDF no SIF antigo pode estar no legado: esse vale consultar de novo.
+            if cached and cached.pdf_encontrado:
                 return cached
 
         def attempt() -> AutoInfo:
             self._throttle()
-            session = self._session_()
-            response = session.get(
-                AUTO_URL,
-                params={"Idn_Doct_Lavr": idn, "Tip_Auto": tipo},
-                timeout=30,
-            )
-            response.raise_for_status()
-            idx = response.content.find(b"%PDF")
-            if idx == -1:
+            conteudo = self.fonte.pdf_do_auto(numero)
+            if conteudo is None:  # fora do SIF legado
                 return AutoInfo(numero=numero, idn=idn, tipo=tipo)
-            info = _parse_auto_pdf(response.content[idx:])
+            info = _parse_auto_pdf(conteudo)
             info.numero = numero
             info.idn = idn
             info.tipo = tipo
@@ -1091,6 +1083,11 @@ def _autos_unicos(texto: str) -> list[tuple[str, str]]:
     return autos
 
 
+def fora_do_sif_legado(autos: list[AutoInfo]) -> bool:
+    """A decisão cita autos, mas o SIF legado não devolveu o PDF de nenhum: ela fica de fora."""
+    return bool(autos) and not any(auto.pdf_encontrado for auto in autos)
+
+
 def process_item(
     item: DownloadItem,
     raw_dir: Path,
@@ -1120,6 +1117,8 @@ def process_item(
 
     assunto = _extract_assunto(texto)
     auto_infos = [autos.consultar_auto(idn, tipo, refresh=refresh_autos) for idn, tipo in _autos_unicos(assunto)]
+    if fora_do_sif_legado(auto_infos):
+        return ProcessResult("skip", item.file_id, item.file_name, motivo=MOTIVO_FORA_DO_LEGADO)
     record = VotoRecord(
         file_id=item.file_id,
         nome_arquivo=item.file_name,
@@ -1168,7 +1167,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--refresh-autos",
         action="store_true",
-        help="Ignora o cache de autos do índice e reconsulta o SIF.",
+        help="Ignora os autos já guardados no índice e consulta todos de novo no SIF legado.",
     )
     parser.add_argument(
         "--manter-nao-decisoes",
@@ -1318,7 +1317,7 @@ def main() -> int:
     indice_path = resolve(args.indice)
     if args.so_exportar:
         store = IndexStore(indice_path)
-        exported = store.export_jsonl(resolve(args.jsonl), include_text=not args.json_sem_texto)
+        exported = store.export_jsonl(no_site(args.jsonl), include_text=not args.json_sem_texto)
         store.close()
         print(f"JSONL regravado com {exported} registros a partir de {indice_path}.")
         return 0
@@ -1331,7 +1330,7 @@ def main() -> int:
 
     store = IndexStore(indice_path)
     cache = CacheDB(cache_path)
-    marco_path = resolve(args.marco)
+    marco_path = no_site(args.marco)
     marco = {} if args.ignorar_marco else _read_json(marco_path)
     if args.buscar_novos:
         try:
@@ -1347,7 +1346,7 @@ def main() -> int:
             print(f"Não foi possível buscar atualizações: {exc}")
             return 2
 
-    jsonl_path = resolve(args.jsonl)
+    jsonl_path = no_site(args.jsonl)
     if not args.rebuild:
         imported = store.import_jsonl_missing(jsonl_path)
         if imported:
@@ -1399,12 +1398,19 @@ def main() -> int:
         print(f"Marco atualizado      : {marco_path}")
         return 0
     downloader = DriveDownloader(resolve(args.token))
-    auto_client = AutoClient(store, rate=args.sif_rate)
+    try:
+        auto_client = AutoClient(store, rate=args.sif_rate)
+        # Login uma vez, antes de começar: sem ele toda consulta falharia, item a item.
+        auto_client.fonte.entrar()
+    except ErroFonteAutos as exc:
+        store.close()
+        print(exc)
+        return 2
 
     print(f"Arquivos selecionados : {len(items)}")
     print(f"Votos brutos          : {resolve(args.votos_brutos)}")
     print(f"Índice SQLite         : {resolve(args.indice)}")
-    print(f"JSONL                 : {resolve(args.jsonl)}")
+    print(f"JSONL                 : {no_site(args.jsonl)}")
     print(f"Workers               : {args.workers}")
     print()
 
@@ -1481,14 +1487,14 @@ def main() -> int:
                     )
             print_progress()
 
-    exported = store.export_jsonl(resolve(args.jsonl), include_text=not args.json_sem_texto)
+    exported = store.export_jsonl(no_site(args.jsonl), include_text=not args.json_sem_texto)
     marco_payload = _build_marco(
         store=store,
         existing=marco,
         cache_path=cache_path,
         votos_brutos_path=resolve(args.votos_brutos),
         indice_path=indice_path,
-        jsonl_path=resolve(args.jsonl),
+        jsonl_path=no_site(args.jsonl),
         args=args,
     )
     _write_json_atomic(marco_path, marco_payload)

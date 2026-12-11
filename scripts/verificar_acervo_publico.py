@@ -29,6 +29,10 @@ from collections import defaultdict
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+
+from caminhos import SITE_DATA  # noqa: E402  (fica na raiz do projeto)
+
 PROIBIDOS = {
     "caminho_bruto": re.compile(rb"caminho_bruto"),
     "/home/": re.compile(rb"(?<![\w.~-])/home/"),
@@ -74,7 +78,7 @@ def verificar_proibidos(site_data: Path) -> list[str]:
             for numero, linha in enumerate(fh, start=1):
                 for termo, padrao in PROIBIDOS.items():
                     if padrao.search(linha):
-                        falhas.append(f"{arquivo.relative_to(RAIZ)}:{numero} contém {termo!r}")
+                        falhas.append(f"{arquivo.relative_to(site_data.parent)}:{numero} contém {termo!r}")
     return falhas
 
 
@@ -109,7 +113,7 @@ def verificar_autuados(votos: Path, nomes: dict[str, set[str]]) -> tuple[list[st
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--site-data", default=str(RAIZ / "site_data"))
+    parser.add_argument("--site-data", default=str(SITE_DATA))
     parser.add_argument("--indice", default=str(RAIZ / "indice_busca.db"))
     parser.add_argument("--exemplos", type=int, default=15, help="quantos achados listar")
     parser.add_argument(

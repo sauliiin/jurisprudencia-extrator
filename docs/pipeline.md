@@ -1,20 +1,13 @@
 # Pipeline do acervo
 
-Documentação detalhada do pipeline que monta o acervo (Drive → texto → SIF → índice →
-JSONL público). A visão geral do projeto, a API e o site estão no [README](../README.md).
+Documentação detalhada do extrator (Drive → texto → autos do SIF → índice → JSONL público). A
+visão geral está no [README](../README.md); o site, a API e o agente que consomem o JSONL estão em
+[jurisprudencia-juntas](https://github.com/sauliiin/jurisprudencia-juntas).
 
-Pipeline único para baixar votos dos relatores do Google Drive, ler decisões em
-PDF/Word/Google Docs, consultar os autos no SIF e organizar os arquivos por
-`LEI / ATO OU FATO CONSTITUTIVO`.
-
-Hoje o fluxo principal está concentrado em um único arquivo:
-
-```text
-baixar_e_organizar_por_ato.py
-```
-
-Os scripts antigos foram removidos porque a lógica deles foi incorporada ou
-substituída por esse pipeline.
+O pipeline baixa os votos dos relatores do Google Drive, lê as decisões em PDF, Word e Google Docs,
+consulta os autos de infração citados e organiza os arquivos por `LEI / ATO OU FATO CONSTITUTIVO`.
+O fluxo principal está em `baixar_e_organizar_por_ato.py`; `preparar_acervo_publico.py` monta o
+índice e o JSONL público, com o nome do autuado mascarado.
 
 ## O Que O Código Faz
 
@@ -41,9 +34,12 @@ indexação do Drive -> download dos arquivos -> organização por lei/ato
      descartado antes do SIF, mesmo que contenha vários `Dispositivo da decisão`
      no corpo.
    - Se for decisão, extrai protocolo, assunto e autos encontrados no voto.
-   - Para cada auto, consulta o SIF, baixa/lê o PDF do auto e extrai:
+   - Para cada auto, consulta o SIF legado (veja "Consulta ao SIF" abaixo),
+     lê o PDF do auto e extrai:
      - lei;
      - ato ou fato constitutivo da infração.
+   - Se nenhum auto da decisão estiver no SIF legado, a decisão fica de fora
+     (conta como "sem ato").
    - Copia o voto para a saída final:
 
 ```text
@@ -105,16 +101,47 @@ Google Drive. O token local fica salvo em:
 token.json
 ```
 
-As credenciais do SIF ficam no ambiente, nunca no código. Crie um `.env` na raiz
-(ignorado pelo Git):
+O login da fonte de autos fica no ambiente, nunca no código. O conector de
+produção lê `SIF_USER` e `SIF_PASS` de um `.env` na raiz (ignorado pelo Git):
 
 ```bash
 SIF_USER=seu_usuario
 SIF_PASS=sua_senha
 ```
 
-O `atualizar_tudo.sh` carrega esse arquivo automaticamente. Para rodar os scripts
+O `atualizar.sh` carrega esse arquivo automaticamente. Para rodar os scripts
 Python diretamente, exporte as variáveis antes (`set -a; . ./.env; set +a`).
+
+O que o extrator publica (`site_data/*.jsonl` e `marco_atualizacao.json`) vai
+para a pasta do site, indicada por `SITE_DIR` (padrão: `../jurisprudencia-juntas`).
+
+### Fonte dos autos
+
+O PDF de cada auto vem de uma fonte plugável (`fonte_autos.py`), escolhida por
+`FONTE_AUTOS`:
+
+- `FONTE_AUTOS=pasta:/caminho` lê `<AUTO>.pdf` de uma pasta (testes ou autos já
+  baixados);
+- `FONTE_AUTOS=conectores.<modulo>` importa um conector que tenha `criar_fonte()`;
+- sem a variável, usa `conectores.sif_legado`, o conector do SIF da prefeitura.
+  Ele fica fora do Git, porque usa o login de servidor e endereços internos (veja
+  [conectores/README.md](../conectores/README.md)).
+
+O SIF antigo saiu de produção; o conector consulta o SIF novo, que só tem os autos
+do SIF legado. Auto fora do legado volta como "sem resultado", não como erro. O
+legado não tem todos os autos do SIF antigo: numa amostra de dezembro de 2026, 31
+de 40 autos que tinham PDF no SIF antigo voltaram (de todos os anos, 2014 a 2026).
+Os PDFs que voltam têm o mesmo layout e geram as mesmas pastas `LEI/ATO` (37 de 37
+na comparação com o SIF antigo).
+
+Regra: se nenhum auto citado na decisão voltar da fonte, a decisão é
+desconsiderada (no índice público, vai para os pulados com o motivo `autos fora
+do SIF legado`; no organizador, conta como "sem ato"). Se ao menos um voltar,
+segue o fluxo normal. Decisão que não cita auto nenhum continua no acervo. Auto
+que o índice já conhece (de uma decisão já indexada) não é consultado de novo.
+
+Os scripts entram na fonte uma vez, antes de começar; com o acesso recusado,
+param na hora com a mensagem, em vez de falhar item a item.
 
 ## Como Rodar
 
@@ -160,44 +187,6 @@ Reconsultar o SIF para todos os votos:
 python3 -u baixar_e_organizar_por_ato.py --refresh-sif
 ```
 
-## Site Público (GitHub Pages)
-
-O site estático fica em:
-
-```text
-index.html
-.nojekyll
-site_publico/
-site_data/votos.jsonl
-```
-
-Ele foi feito para funcionar no GitHub Pages sem backend: a busca roda no
-navegador carregando `site_data/votos.jsonl`, e a prévia/abertura dos arquivos
-usa o preview público do Google Drive.
-
-O site permite:
-
-- busca por significado (IA), que é o padrão nas Decisões e na Legislação; consulta
-  com número (auto, protocolo, artigo) ou sem termo conhecido pela IA cai
-  automaticamente na busca por expressão;
-- busca por expressão, padrão nos Pareceres;
-- busca por palavras, exigindo que todas estejam no documento;
-- destaque amarelo dos termos encontrados na prévia textual;
-- filtro por instância;
-- filtro por mês/ano sem reindexar, usando busca oculta por expressões como
-  `maio de 2025`;
-- filtro só por ano, usando busca oculta por expressões como `de 2025`;
-- prévia de PDF pelo Drive;
-- prévia textual para `.doc`, `.docx`, `.txt` e `.rtf`;
-- botão `Abrir inteiro` apontando para o arquivo público no Drive.
-
-O botão de modo no topo alterna entre três buscas: Decisões (`site_publico/`) →
-Pareceres (`site_publico/pareceres/`) → Legislação (`site_publico/legislacao/`) →
-Decisões. Pareceres e Legislação usam o mesmo código (`site_publico/pareceres/app.js`)
-e os mesmos filtros: categoria e Expressão/Palavras, sem instância, mês e ano. A
-página da Legislação troca o acervo e os rótulos pelos atributos `data-*` do
-`<body>` e liga a IA da legislação (`data-ia`).
-
 ## Legislação
 
 As leis, os decretos e as tabelas de penalidades ficam na pasta pública do Drive
@@ -222,95 +211,6 @@ Esse modo grava `site_data/legislacao.jsonl` com o texto inteiro de cada arquivo
 A leitura do HTML, a divisão em artigos e a leitura das citações dos autos ficam em
 `legislacao.py`. Arquivos editados no Drive são reindexados pela data de
 modificação, e os apagados saem do índice, nos pareceres e na legislação.
-
-Para testar localmente no mesmo modo estático do GitHub Pages:
-
-```bash
-python3 -m http.server 8010 --bind 127.0.0.1
-```
-
-Abra:
-
-```text
-http://127.0.0.1:8010/
-```
-
-Para publicar no GitHub Pages, use a raiz do repositório como origem do Pages.
-O arquivo `.nojekyll` já está na raiz para servir os arquivos estáticos
-literalmente.
-
-`site_data/votos.jsonl` deve ser versionado no Git: ele é o índice estático do
-site. Já `votos_brutos/` e `indice_busca.db` ficam fora do Git.
-
-Há também uma API em FastAPI (`api/`), que serve o site e faz a busca via SQLite
-FTS5 num índice público gerado do JSONL mascarado (`python -m api.indice`). Rode
-com `python -m api`; o site do GitHub Pages não depende dela.
-
-## IA Do Site (`treinar_ia.py`)
-
-O site tem funções de IA que rodam inteiramente no navegador, sem servidor e sem
-API externa:
-
-- **Casos semelhantes**: ao abrir uma decisão, mostra as cinco mais parecidas e o
-  resultado de cada uma.
-- **Busca por significado**: modo `Significado (IA)` do seletor de busca. A consulta
-  é descrita em linguagem comum e o site indica também a infração mais provável.
-- **Legislação**: `Significado (IA)` no modo Legislação acha os artigos vigentes
-  pelo fato descrito, e cada artigo aberto mostra os **artigos semelhantes** e em
-  quantas decisões do acervo ele é citado.
-
-O modelo é uma rede neural pequena, treinada do zero só com o acervo:
-
-```text
-texto -> TF-IDF -> camada de 128 dimensões -> infração do auto (gabarito do SIF)
-```
-
-A camada do meio é um espaço em que decisões sobre a mesma infração ficam
-próximas; é ela que alimenta as duas funções. O treino é feito em NumPy puro
-(entropia cruzada + Adam), leva cerca de um minuto e é determinístico.
-
-```bash
-python3 -u treinar_ia.py                  # avalia e gera site_data/ia/
-python3 -u treinar_ia.py --sem-avaliacao  # só regenera o modelo
-```
-
-Antes de gerar o modelo final, o script treina em 80% das decisões rotuladas e
-mede nas 20% restantes. Na última execução (1.802 decisões de teste, 204 infrações):
-
-| Métrica | Resultado |
-|---|---|
-| Casos semelhantes com a mesma infração (precisão@5) | 81% (ao acaso: 4%) |
-| Acerto da infração a partir do texto da decisão | 86% |
-| Busca a partir do relato do fiscal (MRR@10) | 0,60 |
-
-Os números ficam em `site_data/ia/modelo.json` e aparecem em
-`site_publico/ia.html`, a página que explica a função para quem usa o site.
-
-Na legislação, cada artigo vigente entra no mesmo espaço de 128 dimensões pelo
-próprio texto, somado à média das decisões cujos autos o citam no "dispositivo legal
-transgredido" (`LEI 9725/09 - ART. 31, DECRETO 13842/10, ARTS. 84...`, lido por
-`legislacao.py`). Assim o artigo fica perto das infrações em que é aplicado. O teste
-usa as mesmas decisões fora do treino: a partir do texto de cada uma, o artigo citado
-no auto aparece entre os cinco primeiros?
-
-| Consulta (decisões fora do treino) | Só palavras | Modelo, texto do artigo | Modelo + citações |
-|---|---|---|---|
-| Relato do fiscal (1.185 consultas) | 17% | 46% | 65% (MRR@10 0,51) |
-| Descrição da infração no auto (1.795) | 89% | 90% | 98% (MRR@10 0,87) |
-
-A coluna do meio foi medida durante o desenvolvimento, com a redação revogada ainda junto.
-Misturar a busca por palavras à do modelo não melhorou o resultado. A redação
-revogada fica fora da IA. Os arquivos são `legislacao.json` (ids e citações),
-`legislacao_docs.bin` e `legislacao_vizinhos.bin` (510 KB no total).
-
-Arquivos gerados em `site_data/ia/` (6 MB, pesos compactados em 8 bits):
-`modelo.json`, `termos.bin`, `docs.bin`, `vizinhos.bin`, `resultados.bin` e
-`classificador.bin`. O navegador só baixa os maiores quando alguém usa a busca
-por significado. O código do navegador está em `site_publico/ia.js`; o
-tokenizador de lá precisa continuar idêntico ao de `treinar_ia.py`.
-
-O `atualizar_tudo.sh` retreina o modelo a cada atualização: é assim que ele passa
-a conhecer as decisões novas. Ele não aprende com as buscas dos visitantes.
 
 ## Acervo Público
 
@@ -393,8 +293,9 @@ marco_atualizacao.json
 
 O índice salva o voto uma vez e relaciona apenas os autos encontrados no campo
 `Assunto` da decisão, por exemplo `cancelamento ou prazo para cumprimento do(s)
-auto(s) n° 20230011362AN, 20230011294AI`. Para cada auto, consulta o SIF e
-extrai os campos que o site deve exibir:
+auto(s) n° 20230011362AN, 20230011294AI`. Para cada auto, consulta o SIF legado
+(ou reaproveita o auto já guardado no índice) e extrai os campos que o site deve
+exibir:
 
 - autuado: `NOME (RAZÃO SOCIAL OU PESSOA FÍSICA)`;
 - infração: `ATO OU FATO CONSTITUTIVO DA INFRAÇÃO`;
@@ -459,26 +360,20 @@ Se algum arquivo não for encontrado na pasta pública, o script gera
 `site_data/arquivos_sem_link_publico.txt`. Esse arquivo é diagnóstico local e
 fica ignorado pelo Git.
 
-## Atualização Completa (`atualizar_tudo.sh`)
+## Atualização Completa (`atualizar.sh`)
 
-Para não rodar cada script manualmente, `atualizar_tudo.sh` executa em sequência
-a atualização incremental de votos, links públicos, pareceres e legislação, retreina a IA do
-site e no final já publica (`git add` + `commit` + `push`) as mudanças em `site_data/*.jsonl`,
-`site_data/ia/` e `marco_atualizacao.json`:
-
-```bash
-./atualizar_tudo.sh
-```
-
-Ele exige `credentials.json`, `token.json` e o `.env` com `SIF_USER`/`SIF_PASS`
-na raiz do projeto (veja [Preparação](#preparação)). Se não houver nada novo desde a última execução, o
-script não cria commit.
-
-Para acompanhar o progresso localmente enquanto ele roda em segundo plano:
+Para não rodar cada script manualmente, `atualizar.sh` executa em sequência a
+organização por lei/ato, a atualização incremental de votos, os links públicos,
+os pareceres e a legislação, gravando o JSONL na pasta do site (`SITE_DIR`):
 
 ```bash
-tail -f atualizar_tudo.log
+SITE_DIR=../jurisprudencia-juntas ./atualizar.sh
 ```
+
+Ele exige `credentials.json`, `token.json` e o `.env` com o login da fonte de
+autos na raiz (veja [Preparação](#preparação)). A publicação (IA do site, índice
+da API, commit e push) fica no `atualizar_tudo.sh` do site, que chama este
+script primeiro.
 
 ## Saídas
 
@@ -623,7 +518,8 @@ Os artefatos locais ou sensíveis ficam fora do Git:
 
 - `credentials.json`
 - `token.json`
-- `.env` (credenciais do SIF)
+- `.env` (login da fonte de autos)
+- `conectores/*`, exceto `__init__.py` e `README.md` (o conector de produção)
 - `votos_relatores_pdfs/`
 - `pdfs_por_lei_e_ato/`
 - `votos_brutos/`
@@ -637,17 +533,17 @@ Os artefatos locais ou sensíveis ficam fora do Git:
 - `*.part`
 - `__pycache__/`
 
-O arquivo `site_data/votos.jsonl` não é ignorado: ele é necessário para o site
-estático no GitHub Pages. O arquivo `marco_atualizacao.json` também não é
-ignorado: ele é o ponto de retomada versionado do acervo público.
+O `site_data/votos.jsonl` e o `marco_atualizacao.json` (ponto de retomada do
+acervo público) ficam versionados no repositório do site, não aqui.
 
 ## PDFs Dos Autos (`scripts/autos/`)
 
-Scripts sob demanda, fora do `atualizar_tudo.sh`, que mantêm os PDFs dos autos de
-infração acessíveis pelo site:
+Scripts sob demanda, fora do `atualizar.sh`, que mantêm os PDFs dos autos de
+infração acessíveis pelo site (gravam em `site_publico/Autos/` da pasta do site):
 
-1. `scripts/autos/baixar_autos_sif.py` baixa do SIF os PDFs dos autos citados em
-   `site_data/votos.jsonl` para `site_publico/Autos/` (retomável).
+1. `scripts/autos/baixar_autos.py` baixa da fonte de autos os PDFs dos autos
+   citados em `site_data/votos.jsonl` para `site_publico/Autos/` (retomável). Os
+   autos sem PDF na fonte ficam listados em `_sem_pdf.txt`.
 2. `scripts/autos/upload_autos_drive.py` envia essa pasta para o Google Drive
    (escopo de escrita, token separado em `token_upload.json`).
 3. `scripts/autos/mapear_autos_drive.py` gera `site_publico/Autos/manifest.json`,
@@ -658,10 +554,8 @@ infração acessíveis pelo site:
 - A pasta final organizada por lei/ato é `pdfs_por_lei_e_ato/`.
 - A fonte canônica do site público é `votos_brutos/` + `site_data/votos.jsonl`.
 - `votos_relatores_pdfs/` é área intermediária e pode ficar vazia ao fim.
-- O site do GitHub Pages não executa Python; qualquer busca publicada precisa
-  funcionar em HTML/CSS/JS estático.
-- O SIF tem rate-limit global. Aumentar `--organize-workers` não passa do limite
-  definido em `--sif-rate`.
+- A consulta de autos tem rate-limit global. Aumentar `--organize-workers` não
+  passa do limite definido em `--sif-rate`.
 - Falhas transitórias de rede usam retry com backoff. Se um item estourar o
   limite de tentativas, o erro é registrado e o pipeline segue.
 - Para incluir novos formatos em um índice já salvo, use `--refresh-index`.

@@ -56,6 +56,7 @@ from baixar_e_organizar_por_ato import (
     _resolve,
     _san,
 )
+from caminhos import no_site
 from legislacao import dividir, html_para_texto, norma_do_nome, sem_fora_do_bmp
 
 PARECERES_FOLDER_ID = "1wE88R1FIYVZxgWAeCgukJFaSC3Irr7T6"
@@ -500,7 +501,7 @@ def main() -> int:
     service = _new_service(resolve(args.token))
 
     raw_dir = resolve(args.brutos)
-    jsonl_path = resolve(args.jsonl)
+    jsonl_path = no_site(args.jsonl)
 
     print("Indexando estrutura do Drive...", flush=True)
     items: list[ParecerItem] = []

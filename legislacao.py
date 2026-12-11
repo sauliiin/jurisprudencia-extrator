@@ -1,10 +1,8 @@
 """
-Peças da legislação do site: leitura com redação revogada e divisão em artigos.
-A leitura das citações de dispositivos feitas nos autos do SIF fica em api/citacoes.py,
-usada também pela API.
+Legislação municipal: leitura com redação revogada e divisão em artigos.
 
-Usado por preparar_pareceres.py --legislacao (extração e divisão) e por
-treinar_ia.py (busca por significado e artigos semelhantes).
+Usado por preparar_pareceres.py --legislacao. O site (jurisprudencia-juntas) lê o
+legislacao.jsonl gerado aqui para a busca, a prévia e a IA.
 
 Os textos "-atual" da legislação municipal trazem a redação revogada riscada,
 seguida da vigente. A extração em texto puro perde o risco, então aqui o

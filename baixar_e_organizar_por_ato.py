@@ -14,7 +14,9 @@ Só a leitura do arquivo muda por formato; o resto do pipeline é idêntico.
 
 Organiza por LEI → ATO: cada auto do voto dá um par (lei, ato), e o voto é
 copiado para  <saida>/<instancia>/<LEI>/<ATO>/voto . Ambos vêm do PDF do AUTO
-no SIF (uma busca devolve os dois).
+no SIF (uma busca devolve os dois). O PDF vem da fonte de autos (fonte_autos.py):
+auto fora do legado não devolve PDF, e a decisão sem nenhum auto encontrado
+fica de fora ("sem ato").
 
 O estágio de organização também:
   - descarta não-decisões (sem "DISPOSITIVO DA DECISÃO") ANTES de consultar o
@@ -38,7 +40,6 @@ from __future__ import annotations
 import argparse
 import csv
 import io
-import os
 import queue
 import re
 import shutil
@@ -58,7 +59,6 @@ from typing import ClassVar
 
 try:
     import pdfplumber
-    import requests
 
     HAS_PDF_DEPS = True
 except ImportError:
@@ -77,6 +77,8 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaIoBaseDownload
+
+from fonte_autos import ErroFonteAutos, FonteDeAutos, carregar_fonte
 
 # =============================================================================
 # FINE TUNING — ajuste aqui velocidade e resiliência do pipeline.
@@ -148,13 +150,6 @@ DOC_MIME = "application/msword"
 # O tipo de cada voto é derivado da extensão (não há coluna mime no cache).
 TIPO_MIME = {"pdf": PDF_MIME, "gdoc": GDOC_MIME, "docx": DOCX_MIME, "doc": DOC_MIME}
 MIME_EXT = {PDF_MIME: ".pdf", GDOC_MIME: ".txt", DOCX_MIME: ".docx", DOC_MIME: ".doc"}
-
-SIF_BASE = "https://sif-piloto.pbh.gov.br"
-LOGIN_URL = f"{SIF_BASE}/Login.php?comp=1&ccsForm=Login"
-AUTO_URL = f"{SIF_BASE}/MostraAuto.php"
-# Credenciais do SIF vêm do ambiente (ou do .env carregado por atualizar_tudo.sh).
-LOGIN_USER = os.environ.get("SIF_USER", "")
-LOGIN_PASS = os.environ.get("SIF_PASS", "")
 
 AUTO_RE = re.compile(r"\b(\d{8,14})([A-Z]{2})\b")
 LEI_RE = re.compile(r"LEI\s+\d+[\./]\d+", re.IGNORECASE)
@@ -1062,30 +1057,16 @@ def _do_download(service, item: DownloadItem) -> None:
 class SifClient:
     """Rate-limit global; HTTP+parse em paralelo (sem lock no I/O)."""
 
-    def __init__(self, rate: float = Tuning.SIF_RATE):
-        self._session: requests.Session | None = None
-        self._sess_lock = threading.Lock()
+    def __init__(self, rate: float = Tuning.SIF_RATE, fonte: FonteDeAutos | None = None):
+        self._fonte = fonte or carregar_fonte()
         self._cache: dict[str, tuple[str | None, str | None]] = {}
         self._cache_lock = threading.Lock()
         self._throttle_lock = threading.Lock()
         self._interval = 1.0 / max(rate, 0.1)
         self._last = 0.0
 
-    def _session_(self) -> requests.Session:
-        with self._sess_lock:
-            if self._session is None:
-                s = requests.Session()
-                s.headers["User-Agent"] = "Mozilla/5.0"
-                try:
-                    s.post(
-                        LOGIN_URL,
-                        data={"login": LOGIN_USER, "password": LOGIN_PASS, "Button_DoLogin": "Login"},
-                        timeout=30,
-                    ).raise_for_status()
-                except Exception as e:
-                    print(f"[SIF] login: {e}", flush=True)
-                self._session = s
-            return self._session
+    def entrar(self) -> None:
+        self._fonte.entrar()
 
     def _throttle(self):
         with self._throttle_lock:
@@ -1103,23 +1084,21 @@ class SifClient:
 
         def attempt():
             self._throttle()
-            return self._query(self._session_(), idn, tipo)
+            return self._query(idn, tipo)
 
         result = _retry(attempt, what=f"SIF {idn}{tipo}")
         with self._cache_lock:
             self._cache[key] = result
         return result
 
-    def _query(self, s: requests.Session, idn: str, tipo: str) -> tuple[str | None, str | None]:
+    def _query(self, idn: str, tipo: str) -> tuple[str | None, str | None]:
         # Falha de rede/HTTP sobe para o _retry (pausa e tenta de novo).
-        r = s.get(AUTO_URL, params={"Idn_Doct_Lavr": idn, "Tip_Auto": tipo}, timeout=30)
-        r.raise_for_status()
-        # Resposta sem PDF = auto não encontrado: sem lei / sem ato (legítimo).
-        idx = r.content.find(b"%PDF")
-        if idx == -1:
+        conteudo = self._fonte.pdf_do_auto(f"{idn}{tipo}")
+        # Sem PDF = auto fora do SIF legado: sem lei / sem ato (legítimo).
+        if conteudo is None:
             return None, None
         try:
-            with pdfplumber.open(io.BytesIO(r.content[idx:])) as pdf:
+            with pdfplumber.open(io.BytesIO(conteudo)) as pdf:
                 txt = "\n".join(p.extract_text() or "" for p in pdf.pages)
         except Exception:
             return None, None
@@ -1484,7 +1463,7 @@ def main() -> int:
     _RETRY_MAX = max(0, args.max_retries)
     _DOC_SEM = threading.Semaphore(max(1, args.doc_concurrency))
     if not HAS_PDF_DEPS and not args.so_download:
-        print("Instale: pip install pdfplumber requests\nOu use --so-download")
+        print("Instale: pip install pdfplumber\nOu use --so-download")
 
     tipos = [t.strip() for t in args.tipos.split(",") if t.strip()]
     invalidos = [t for t in tipos if t not in TIPO_MIME]
@@ -1527,6 +1506,15 @@ def main() -> int:
     except FileNotFoundError as e:
         print(e, file=sys.stderr)
         return 2
+
+    # Login no SIF uma vez, antes de começar: sem ele toda consulta falharia, item a item.
+    sif = SifClient(rate=args.sif_rate) if HAS_PDF_DEPS and not args.so_download else None
+    if sif:
+        try:
+            sif.entrar()
+        except ErroFonteAutos as exc:
+            print(exc, file=sys.stderr)
+            return 2
 
     # Filas entre estágios
     download_queue: queue.Queue = queue.Queue(maxsize=500)
@@ -1637,8 +1625,6 @@ def main() -> int:
         daemon=True,
     )
     disp.start()
-
-    sif = SifClient(rate=args.sif_rate) if HAS_PDF_DEPS and not args.so_download else None
 
     org_pool = ThreadPoolExecutor(max_workers=args.organize_workers, thread_name_prefix="org")
     org_futs = []

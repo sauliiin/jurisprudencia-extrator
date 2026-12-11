@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Baixa os PDFs dos autos do SIF para a pasta Autos/.
+Baixa os PDFs dos autos da fonte de autos (SIF legado) para a pasta Autos/ do site.
 
 Nao faz parte do pipeline (atualizar_tudo.sh): rode sob demanda quando houver
-autos novos. Precisa de SIF_USER e SIF_PASS no ambiente (ou no .env).
+autos novos. A consulta e a de fonte_autos.py (FONTE_AUTOS): auto sem PDF na fonte
+vai para _sem_pdf.txt.
 
-    python3 scripts/autos/baixar_autos_sif.py --limite 20     # teste rapido
-    python3 scripts/autos/baixar_autos_sif.py                 # tudo (~13k autos)
+    python3 scripts/autos/baixar_autos.py --limite 20     # teste rapido
+    python3 scripts/autos/baixar_autos.py                 # tudo (~13k autos)
 
 Le os autos de site_data/votos.jsonl (campos idn/tipo/numero), consulta o SIF
 uma vez por auto unico e grava site_publico/Autos/<IDN><TIPO>.pdf. E retomavel:
@@ -21,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import threading
@@ -29,16 +29,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import requests
-
 RAIZ = Path(__file__).resolve().parents[2]
-VOTOS = RAIZ / "site_data" / "votos.jsonl"
+sys.path.insert(0, str(RAIZ))
 
-SIF_BASE = "https://sif-piloto.pbh.gov.br"
-LOGIN_URL = f"{SIF_BASE}/Login.php?comp=1&ccsForm=Login"
-AUTO_URL = f"{SIF_BASE}/MostraAuto.php"
-LOGIN_USER = os.environ.get("SIF_USER", "")
-LOGIN_PASS = os.environ.get("SIF_PASS", "")
+from caminhos import AUTOS_DO_SITE, SITE_DATA  # noqa: E402  (ficam na raiz do projeto)
+from fonte_autos import FonteDeAutos, carregar_fonte  # noqa: E402
+
+VOTOS = SITE_DATA / "votos.jsonl"
 
 TENTATIVAS = 4
 ESPERA_BASE = 2.0  # segundos, dobra a cada tentativa
@@ -98,41 +95,19 @@ class Throttle:
 
 
 class SifClient:
-    """Uma sessao autenticada por thread (o SIF usa cookie de sessao)."""
+    """Um login (token) so para todos os workers; o throttle limita o total de requisicoes."""
 
-    def __init__(self, throttle: Throttle):
+    def __init__(self, throttle: Throttle, fonte: FonteDeAutos | None = None):
         self._throttle = throttle
-        self._local = threading.local()
-
-    def _sessao(self) -> requests.Session:
-        sessao = getattr(self._local, "sessao", None)
-        if sessao is None:
-            sessao = requests.Session()
-            sessao.headers["User-Agent"] = "Mozilla/5.0"
-            sessao.post(
-                LOGIN_URL,
-                data={"login": LOGIN_USER, "password": LOGIN_PASS, "Button_DoLogin": "Login"},
-                timeout=30,
-            ).raise_for_status()
-            self._local.sessao = sessao
-        return sessao
-
-    def _derruba_sessao(self) -> None:
-        self._local.sessao = None
+        self.fonte = fonte or carregar_fonte()
 
     def baixar(self, idn: str, tipo: str) -> bytes | None:
-        """PDF do auto, ou None quando o SIF nao tem o auto (resposta sem %PDF)."""
+        """PDF do auto, ou None quando o SIF legado nao tem o auto."""
         for tentativa in range(1, TENTATIVAS + 1):
             try:
                 self._throttle.espera()
-                resp = self._sessao().get(AUTO_URL, params={"Idn_Doct_Lavr": idn, "Tip_Auto": tipo}, timeout=60)
-                resp.raise_for_status()
-                inicio = resp.content.find(b"%PDF")
-                if inicio == -1:
-                    return None  # auto inexistente: resposta legitima, nao e erro
-                return resp.content[inicio:]
-            except Exception as erro:  # rede/HTTP/sessao expirada
-                self._derruba_sessao()
+                return self.fonte.pdf_do_auto(f"{idn}{tipo}")  # None: fora do legado, nao e erro
+            except Exception as erro:  # rede/HTTP
                 if tentativa == TENTATIVAS:
                     raise
                 time.sleep(ESPERA_BASE * (2 ** (tentativa - 1)))
@@ -230,9 +205,7 @@ def escrever_manifesto(destino: Path) -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Baixa os PDFs dos autos do SIF para Autos/.")
-    p.add_argument(
-        "--saida", default=str(RAIZ / "site_publico" / "Autos"), help="Pasta de destino (padrao: site_publico/Autos/)"
-    )
+    p.add_argument("--saida", default=str(AUTOS_DO_SITE), help="Pasta de destino (padrao: site_publico/Autos/ do site)")
     p.add_argument("--workers", type=int, default=8, help="Downloads em paralelo (padrao: 8)")
     p.add_argument("--taxa", type=float, default=8.0, help="Requisicoes/s no total (padrao: 8)")
     p.add_argument("--limite", type=int, default=0, help="So os N primeiros autos (teste)")
@@ -260,6 +233,7 @@ def main() -> int:
     ausentes: list[str] = []
     erros: list[str] = []
     sif = SifClient(Throttle(args.taxa))
+    sif.fonte.entrar()  # login uma vez, antes dos workers: sem ele todo download falharia
     inicio = time.monotonic()
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -271,13 +245,13 @@ def main() -> int:
     print(
         f"\nConcluido em {minutos:.1f} min — "
         f"baixados={cont.ok} pulados={cont.pulados} "
-        f"sem PDF no SIF={cont.ausentes} erros={cont.erros}"
+        f"fora do SIF legado={cont.ausentes} erros={cont.erros}"
     )
     print(f"Pasta: {bytes_totais / 1e6:.0f} MB")
 
     if ausentes:
         (destino / "_sem_pdf.txt").write_text("\n".join(sorted(ausentes)), encoding="utf-8")
-        print(f"Sem PDF no SIF listados em {destino / '_sem_pdf.txt'}")
+        print(f"Fora do SIF legado listados em {destino / '_sem_pdf.txt'}")
     if erros:
         (destino / "_erros.txt").write_text("\n".join(sorted(erros)), encoding="utf-8")
         print(f"Erros listados em {destino / '_erros.txt'} — rode de novo para tentar so eles")

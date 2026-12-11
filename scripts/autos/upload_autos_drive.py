@@ -2,7 +2,7 @@
 """
 Sobe os PDFs dos autos para a pasta Autos do Drive.
 
-Par do baixar_autos_sif.py. Nao faz parte do pipeline.
+Par do baixar_autos.py. Nao faz parte do pipeline.
 
     python3 scripts/autos/upload_autos_drive.py --so-login   # so o consentimento OAuth
     python3 scripts/autos/upload_autos_drive.py              # sobe tudo (paralelo)
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -35,9 +36,13 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 RAIZ = Path(__file__).resolve().parents[2]
-PASTA_LOCAL = RAIZ / "site_publico" / "Autos"
+sys.path.insert(0, str(RAIZ))
+
+from caminhos import AUTOS_DO_SITE, SITE_DATA  # noqa: E402  (fica na raiz do projeto)
+
+PASTA_LOCAL = AUTOS_DO_SITE
 MANIFEST = PASTA_LOCAL / "manifest.json"
-VOTOS = RAIZ / "site_data" / "votos.jsonl"
+VOTOS = SITE_DATA / "votos.jsonl"
 CREDS = RAIZ / "credentials.json"
 TOKEN = RAIZ / "token_upload.json"
 
