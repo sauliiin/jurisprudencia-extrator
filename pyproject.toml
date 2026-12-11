@@ -1,0 +1,32 @@
+[project]
+name = "jurisprudencia-extrator"
+version = "1.0.0"
+description = "Extrator do acervo de decisões das Juntas: Drive, leitura de PDF/Word, autos de infração e JSONL público mascarado."
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Saulo Hugo Rossi" }]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "C4", "PT", "RUF"]
+# RUF001-003: o texto em português usa "–", "·" e "º" de propósito.
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "conectores/*", "scripts/*"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = false

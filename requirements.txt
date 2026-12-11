@@ -1,10 +1,8 @@
+# Pipeline: Google Drive, leitura de PDF e Word. O .doc usa o LibreOffice (soffice) e o OCR dos
+# pareceres usa o tesseract, instalados no sistema.
 google-api-python-client
 google-auth-httplib2
 google-auth-oauthlib
-beautifulsoup4
-lxml
 pdfplumber
 requests
 docx2txt
-numpy
-scipy

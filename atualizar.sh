@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Atualiza o acervo: organiza os votos por lei/ato, baixa só o que é novo do Drive, consulta os
+# autos citados, mascara o autuado e grava o JSONL público na pasta do site (SITE_DIR). A
+# publicação (IA do site, índice da API, commit e push) fica no atualizar_tudo.sh do site.
+#
+# Uso: SITE_DIR=../jurisprudencia-juntas ./atualizar.sh
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+# Login da fonte de autos (SIF_USER, SIF_PASS) no .env, fora do Git.
+if [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
+if [ -z "${SIF_USER:-}" ] || [ -z "${SIF_PASS:-}" ]; then
+  echo "Defina SIF_USER e SIF_PASS no ambiente ou no arquivo .env." >&2
+  exit 1
+fi
+
+export SITE_DIR="${SITE_DIR:-../jurisprudencia-juntas}"
+if [ ! -d "$SITE_DIR/site_data" ]; then
+  echo "SITE_DIR=$SITE_DIR não parece a pasta do site (falta site_data/)." >&2
+  exit 1
+fi
+SITE_DIR="$(cd "$SITE_DIR" && pwd)"
+
+PASTA_PUBLICA_VOTOS="1LW-tLhZfsc8l1-vBFqrFK86rtuUPIDer"
+
+echo "== 1/5 Organizando votos por lei/ato (baixar_e_organizar_por_ato.py) =="
+python3 -u baixar_e_organizar_por_ato.py --continuar
+
+echo
+echo "== 2/5 Atualizando acervo público de votos (preparar_acervo_publico.py) =="
+python3 -u preparar_acervo_publico.py --buscar-novos
+
+echo
+echo "== 3/5 Atualizando links públicos do Drive (atualizar_links_drive_publico.py) =="
+# Retorna 1 quando há arquivos ainda sem link público (normal: eles continuam pesquisáveis
+# até serem sincronizados com a pasta pública). Não é motivo para abortar a atualização.
+set +e
+python3 -u atualizar_links_drive_publico.py "$PASTA_PUBLICA_VOTOS"
+status=$?
+set -e
+if [ "$status" -ne 0 ]; then
+  echo "[aviso] atualizar_links_drive_publico.py terminou com pendências (arquivos sem link público). Seguindo mesmo assim."
+fi
+
+echo
+echo "== 4/5 Atualizando pareceres (preparar_pareceres.py) =="
+python3 -u preparar_pareceres.py
+
+echo
+echo "== 5/5 Atualizando legislação (preparar_pareceres.py --legislacao) =="
+# Texto inteiro, filtro por norma, redação revogada marcada e divisão em artigos.
+python3 -u preparar_pareceres.py --legislacao
+
+echo
+echo "Extrator concluído: JSONL e marco atualizados em $SITE_DIR."
