@@ -118,9 +118,10 @@ flowchart LR
 
 - **Contêiner** ([Dockerfile](Dockerfile)): Python 3.12, LibreOffice, tesseract/poppler e um Chromium
   sem janela para a fonte de autos. Nenhuma credencial nem dado entra na imagem.
-- **Rodada** ([aws/tarefa_diaria.sh](aws/tarefa_diaria.sh)): traz o estado do S3, roda o extrator,
-  retreina a IA do site e publica com `git push`; o deploy do site troca a versão sem tirá-lo do
-  ar. O estado só volta ao S3 depois de publicar: se algo falhar, a próxima rodada refaz.
+- **Rodada** ([aws/tarefa_diaria.sh](aws/tarefa_diaria.sh)): traz o estado do S3, roda o extrator
+  e, se o acervo mudou, retreina a IA do site e publica com `git push`; o deploy do site troca a
+  versão sem tirá-lo do ar. Dia sem novidade não gera commit nem deploy. O estado só volta ao S3
+  depois de publicar: se algo falhar, a próxima rodada refaz.
 - **Infraestrutura como código** ([aws/tarefa_diaria.yaml](aws/tarefa_diaria.yaml), CloudFormation):
   ECR, bucket versionado e criptografado (só HTTPS), cluster, agenda e alerta. A tarefa só lê os
   próprios parâmetros e só escreve no próprio bucket; a agenda só pode iniciar essa tarefa; o push

@@ -2,8 +2,8 @@
 # Tarefa diária (ECS Fargate, agendada pelo EventBridge Scheduler):
 #   1. busca os segredos no SSM e o estado do extrator no S3 (bancos e pastas brutas);
 #   2. clona o repositório do site e roda o extrator (atualizar.sh), que grava os JSONL e o marco nele;
-#   3. baixa o Entendimento, retreina a IA do site e publica com git push (o deploy do site troca a
-#      versão sem tirá-lo do ar);
+#   3. baixa o Entendimento e, se o acervo mudou, retreina a IA do site e publica com git push (o
+#      deploy do site troca a versão sem tirá-lo do ar); sem nada novo, não há commit nem deploy;
 #   4. devolve o estado ao S3. Se algo falhar antes, o estado fica como estava e a próxima rodada refaz.
 #
 # Variáveis: ESTADO_S3 (s3://bucket/prefixo), PARAMETROS_SSM (prefixo dos parâmetros), REPO_SITE
@@ -32,6 +32,27 @@ INCLUIR=(--exclude "*" --include "pipeline_cache.db*" --include "indice_busca.db
 
 parametro() {
   aws ssm get-parameter --with-decryption --name "$PARAMETROS_SSM/$1" --query Parameter.Value --output text
+}
+
+# Há o que publicar? O marco ganha data nova a cada rodada e o treino da IA varia um pouco de uma máquina
+# para outra: só contam os dados do acervo e o resto do marco (contagens e documentos já vistos). Sem isso,
+# toda rodada faria um commit e um deploy do site. Se a comparação falhar, publica (lado seguro).
+acervo_mudou() {
+  git diff --quiet -- site_data/votos.jsonl site_data/pareceres.jsonl site_data/legislacao.jsonl \
+    site_data/entendimento.json || return 0
+  local resposta
+  resposta=$(python3 - <<'EOF'
+import json, subprocess
+
+def sem_data(texto):
+    return {k: v for k, v in json.loads(texto).items() if k not in ("updated_at", "last_writer")}
+
+antes = subprocess.run(["git", "show", "HEAD:marco_atualizacao.json"], capture_output=True, text=True, check=True)
+with open("marco_atualizacao.json", encoding="utf-8") as arquivo:
+    print("igual" if sem_data(antes.stdout) == sem_data(arquivo.read()) else "mudou")
+EOF
+  )
+  [ "$resposta" != "igual" ]
 }
 
 echo "== Segredos"
@@ -131,18 +152,19 @@ if ! python3 -u -m api.entendimento; then
   echo "[aviso] Entendimento não baixado; mantendo o anterior."
 fi
 
-echo "== IA do site"
-if ! python3 -u treinar_ia.py; then
-  echo "[aviso] treinar_ia.py falhou; mantendo o modelo anterior."
-  git checkout -- site_data/ia
-fi
-
-echo "== Publicação"
-git add site_data/votos.jsonl site_data/pareceres.jsonl site_data/legislacao.jsonl site_data/entendimento.json \
-  marco_atualizacao.json site_data/ia
-if git diff --cached --quiet; then
+if ! acervo_mudou; then
+  echo "== Publicação"
   echo "Nada novo para publicar."
 else
+  echo "== IA do site"
+  if ! python3 -u treinar_ia.py; then
+    echo "[aviso] treinar_ia.py falhou; mantendo o modelo anterior."
+    git checkout -- site_data/ia
+  fi
+
+  echo "== Publicação"
+  git add site_data/votos.jsonl site_data/pareceres.jsonl site_data/legislacao.jsonl site_data/entendimento.json \
+    marco_atualizacao.json site_data/ia
   git -c user.name="$GIT_NOME" -c user.email="$GIT_EMAIL" commit -q \
     -m "Atualiza acervo público: votos, pareceres, legislação e Entendimento ($(date '+%Y-%m-%d %H:%M'))"
   git show --stat --format='%h %s' HEAD | tail -n 8
