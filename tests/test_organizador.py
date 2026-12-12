@@ -149,3 +149,38 @@ def test_nao_decisao_nao_consulta_a_fonte(
 
     assert stats.snapshot()["sem_ato"] == 1
     assert fonte.consultas == []
+
+
+def _http_error(status: int) -> Exception:
+    import httplib2
+    from googleapiclient.errors import HttpError
+
+    return HttpError(resp=httplib2.Response({"status": status}), content=b"{}")
+
+
+def test_arquivo_apagado_do_drive_nao_e_tentado_de_novo(monkeypatch):
+    monkeypatch.setattr(bo.time, "sleep", lambda s: pytest.fail("não devia esperar"))
+    chamadas = []
+
+    def baixar():
+        chamadas.append(1)
+        raise _http_error(404)
+
+    with pytest.raises(Exception, match="404"):
+        bo._retry(baixar, what="Download apagado.pdf")
+    assert len(chamadas) == 1
+
+
+def test_falha_passageira_continua_sendo_repetida(monkeypatch):
+    esperas = []
+    monkeypatch.setattr(bo.time, "sleep", esperas.append)
+    respostas = iter([_http_error(503), ConnectionError("rede"), "ok"])
+
+    def baixar():
+        r = next(respostas)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    assert bo._retry(baixar, what="Download lento.pdf") == "ok"
+    assert len(esperas) == 2
