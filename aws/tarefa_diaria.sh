@@ -11,6 +11,8 @@
 # Testes: SEM_PUBLICAR=1 faz o commit sem push e não grava o estado; ESTADO_DIR=/pasta usa uma pasta
 # no lugar do S3. SIF_USER/SIF_PASS no ambiente e token.json/credentials.json já presentes em /app
 # dispensam o SSM.
+# Diagnóstico: `tarefa_diaria.sh verificar` só confere o acesso (token do Drive, login no SIF e o PDF
+# de um auto já conhecido, ou o de AUTO_TESTE) e sai, sem rodar o extrator nem publicar.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 APP="$(pwd)"
@@ -40,6 +42,68 @@ export SIF_USER SIF_PASS
 [ -s credentials.json ] || parametro google-credenciais > credentials.json
 # Sem navegador para autorizar o Drive, sem a cópia local por lei/ato e com a fonte de autos por navegador.
 export SEM_INTERACAO=1 ORGANIZAR=0 FONTE_AUTOS="${FONTE_AUTOS:-conectores.sif_navegador}"
+
+if [ "${1:-}" = "verificar" ]; then
+  echo "== Verificação de acesso"
+  # O auto de teste sai do cache de autos (só leitura); AUTO_TESTE dispensa o banco.
+  banco=""
+  if [ -z "${AUTO_TESTE:-}" ]; then
+    banco="$SEGREDOS/indice_busca.db"
+    if [ -n "${ESTADO_S3:-}" ]; then
+      aws s3 cp "$ESTADO_S3/indice_busca.db" "$banco" --only-show-errors
+    else
+      cp "${ESTADO_DIR:?defina ESTADO_S3, ESTADO_DIR ou AUTO_TESTE}/indice_busca.db" "$banco"
+    fi
+  fi
+  python3 - "$banco" <<'EOF'
+import os, sqlite3, sys, time
+from pathlib import Path
+
+from googleapiclient.discovery import build
+
+import baixar_e_organizar_por_ato as organizador
+from fonte_autos import carregar_fonte
+
+falhas = 0
+try:
+    credenciais = organizador._load_creds(Path("credentials.json"), Path("token.json"))
+    drive = build("drive", "v3", credentials=credenciais, cache_discovery=False)
+    drive.files().list(pageSize=1, fields="files(id)").execute()
+    print("Drive: ok (token renovado)")
+except Exception as erro:
+    falhas += 1
+    print(f"Drive: FALHOU ({type(erro).__name__}: {str(erro)[:300]})")
+
+auto = os.environ.get("AUTO_TESTE")
+if not auto:
+    with sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True) as banco:
+        auto = banco.execute(
+            "SELECT numero FROM auto_cache WHERE pdf_encontrado = 1 ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()[0]
+fonte = None
+try:
+    inicio = time.monotonic()
+    fonte = carregar_fonte()
+    fonte.entrar()
+    print(f"SIF: login ok em {time.monotonic() - inicio:.1f} s")
+    pdf = fonte.pdf_do_auto(auto)
+    if pdf and pdf.startswith(b"%PDF"):
+        print(f"SIF: PDF do auto de teste com {len(pdf)} bytes")
+    else:
+        falhas += 1
+        print("SIF: FALHOU (o auto de teste, que já teve PDF, voltou sem PDF)")
+except Exception as erro:
+    falhas += 1
+    print(f"SIF: FALHOU ({type(erro).__name__}: {str(erro)[:300]})")
+finally:
+    if hasattr(fonte, "fechar"):
+        fonte.fechar()
+
+print("Verificação concluída." if not falhas else f"Verificação com {falhas} falha(s).")
+sys.exit(1 if falhas else 0)
+EOF
+  exit 0
+fi
 
 echo "== Estado do extrator"
 if [ -n "${ESTADO_S3:-}" ]; then

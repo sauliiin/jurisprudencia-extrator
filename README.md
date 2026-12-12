@@ -127,7 +127,9 @@ flowchart LR
   usa uma chave de deploy restrita ao repositório do site. Subrede pública só com saída, sem NAT:
   custa cerca de US$ 1 por mês.
 - **Operação** ([aws/publicar.sh](aws/publicar.sh)): `infra`, `imagem`, `segredos` (gravados por
-  arquivo, nunca na linha de comando), `estado` e `rodar` (roda agora e acompanha).
+  arquivo, nunca na linha de comando), `estado` e `rodar` (roda agora e acompanha). `rodar verificar`
+  só confere, a partir da AWS, o token do Drive, o login no SIF e o PDF de um auto conhecido;
+  `SEM_PUBLICAR=1` faz a rodada inteira sem push e sem gravar o estado.
 
 ## O índice publicado
 

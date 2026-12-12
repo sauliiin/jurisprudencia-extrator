@@ -5,7 +5,9 @@
 #   aws/publicar.sh imagem     monta a imagem e envia ao ECR
 #   aws/publicar.sh segredos   grava no SSM o login do SIF, o token do Google e a chave de push
 #   aws/publicar.sh estado     envia os bancos e as pastas brutas locais ao S3 (primeira vez)
-#   aws/publicar.sh rodar      roda a tarefa agora e acompanha o log
+#   aws/publicar.sh rodar      roda a tarefa agora e espera ela terminar
+#   aws/publicar.sh rodar verificar   só confere o acesso ao Drive e ao SIF, a partir da AWS
+#   SEM_PUBLICAR=1 aws/publicar.sh rodar   rodada completa, sem push e sem gravar o estado
 #
 # Variáveis: AWS_REGION (padrão sa-east-1), PREFIXO (omniailab-extrator), GIT_NOME, GIT_EMAIL,
 # EMAIL_ALERTA (opcional), REPO_SITE (sauliiin/jurisprudencia-juntas).
@@ -84,7 +86,13 @@ estado() {
 }
 
 rodar() {
-  local cluster tarefa grupo subredes arn
+  local cluster tarefa grupo subredes arn ajustes
+  # O argumento vai para aws/tarefa_diaria.sh (ex.: verificar); SEM_PUBLICAR=1 segue para a tarefa.
+  ajustes=$(python3 -c 'import json, sys
+c = {"name": "extrator"}
+if sys.argv[1]: c["command"] = [sys.argv[1]]
+if sys.argv[2] == "1": c["environment"] = [{"name": "SEM_PUBLICAR", "value": "1"}]
+print(json.dumps({"containerOverrides": [c]}))' "${1:-}" "${SEM_PUBLICAR:-0}")
   cluster=$(saida Cluster)
   tarefa=$(saida Tarefa)
   grupo=$(saida GrupoSeguranca)
@@ -92,7 +100,7 @@ rodar() {
     --query 'Subnets[].SubnetId' --output text | tr '\t' ',')
   arn=$(aws ecs run-task --cluster "$cluster" --task-definition "$tarefa" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subredes],securityGroups=[$grupo],assignPublicIp=ENABLED}" \
-    --query 'tasks[0].taskArn' --output text)
+    --overrides "$ajustes" --query 'tasks[0].taskArn' --output text)
   echo "Tarefa ${arn##*/} iniciada. Log: aws logs tail /ecs/$PREFIXO --follow"
   aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$arn" || true
   aws ecs describe-tasks --cluster "$cluster" --tasks "$arn" \
@@ -100,9 +108,10 @@ rodar() {
 }
 
 case "${1:-}" in
-  infra | imagem | segredos | estado | rodar) "$1" ;;
+  infra | imagem | segredos | estado) "$1" ;;
+  rodar) rodar "${2:-}" ;;
   *)
-    sed -n '2,12p' "$0"
+    sed -n '2,13p' "$0"
     exit 2
     ;;
 esac
