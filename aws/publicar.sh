@@ -68,8 +68,8 @@ segredos() {
   grava sif-senha "$tmp/senha"
   grava google-token token.json
   grava google-credenciais credentials.json
-  # Escrita no Drive, para subir à pasta pública o que ainda não tem link (opcional).
-  if [ -s token_upload.json ]; then grava google-token-envio token_upload.json; fi
+  # Envio à pasta pública do app (escopo drive.file), para dar link às decisões novas (opcional).
+  if [ -s token_envio.json ]; then grava google-token-envio token_envio.json; fi
   if aws ssm get-parameter --name "$SSM/github-chave" >/dev/null 2>&1; then
     echo "  $SSM/github-chave já existe (mantida)"
   else

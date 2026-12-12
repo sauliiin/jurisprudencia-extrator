@@ -255,7 +255,7 @@ python3 -u atualizar_links_drive_publico.py ID_DA_PASTA_PUBLICA
 ```
 
 O pipeline lê o Drive com um token somente leitura (`token.json`). O envio usa um
-segundo token, com escrita (`token_upload.json`), criado uma vez com
+segundo token (`token_envio.json`, escopo `drive.file`), criado uma vez com
 `--autorizar-envio`; sem ele, ou com ele vencido, o script só avisa. Os registros
 que ainda não foram enviados permanecem pesquisáveis e exibem a prévia textual
 no site.
@@ -350,11 +350,18 @@ Para dar a cada decisão o link do PDF na pasta pública do Google Drive:
 python3 -u atualizar_links_drive_publico.py 1LW-tLhZfsc8l1-vBFqrFK86rtuUPIDer
 ```
 
-Com `token_upload.json`, o script primeiro sobe à pasta pública a cópia bruta de
-cada decisão do JSONL que ainda não está lá, na subpasta da instância
-(`1a_instancia/`, `2a_instancia/`) e com o mesmo nome de `votos_brutos/`. A cópia
-que faltar no computador é baixada de novo do Drive de origem. Para criar o token
-(uma vez, abre o navegador):
+Com `token_envio.json`, o script primeiro sobe a cópia bruta de cada decisão do
+JSONL que ainda não tem link, na subpasta da instância (`1a_instancia/`,
+`2a_instancia/`) e com o mesmo nome de `votos_brutos/`. A cópia que faltar no
+computador é baixada de novo do Drive de origem.
+
+O token usa o escopo `drive.file`, o único de escrita que o Google libera para um
+app sem verificação (o acesso total ao Drive é bloqueado). Com ele o app só
+enxerga o que ele mesmo criou, então as decisões novas vão para uma pasta do app,
+`votos_brutos_site/`, criada na raiz do Drive com leitura para quem tiver o link.
+O ID dela fica no marco (`public_drive.envio_folder_id`), e os links casam com as
+duas pastas: a pública antiga, montada à mão, e a do app. Para criar o token (uma
+vez, abre o navegador):
 
 ```bash
 python3 atualizar_links_drive_publico.py 1LW-tLhZfsc8l1-vBFqrFK86rtuUPIDer --autorizar-envio

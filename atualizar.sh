@@ -55,7 +55,7 @@ echo "== 2/5 Atualizando acervo público de votos (preparar_acervo_publico.py) =
 
 echo
 echo "== 3/5 Atualizando links públicos do Drive (atualizar_links_drive_publico.py) =="
-# Com token_upload.json (escrita no Drive), sobe antes à pasta pública o que ainda não está lá.
+# Com token_envio.json (escopo drive.file), sobe antes à pasta pública do app o que ainda não tem link.
 # Retorna 1 quando sobram arquivos sem link público (sem esse token, ou com falha de envio): eles
 # continuam pesquisáveis, só sem o PDF. Não é motivo para abortar a atualização.
 set +e

@@ -62,8 +62,8 @@ export SIF_USER SIF_PASS
 [ -s token.json ] || parametro google-token > token.json
 [ -s credentials.json ] || parametro google-credenciais > credentials.json
 # Token de escrita para a pasta pública do Drive: opcional (sem ele, decisões novas ficam sem link).
-if [ ! -s token_upload.json ] && ! parametro google-token-envio > token_upload.json 2>/dev/null; then
-  rm -f token_upload.json
+if [ ! -s token_envio.json ] && ! parametro google-token-envio > token_envio.json 2>/dev/null; then
+  rm -f token_envio.json
   echo "[aviso] sem $PARAMETROS_SSM/google-token-envio: decisões novas não vão para a pasta pública."
 fi
 # Sem navegador para autorizar o Drive, sem a cópia local por lei/ato e com a fonte de autos por navegador.
@@ -100,10 +100,10 @@ except Exception as erro:
     falhas += 1
     print(f"Drive: FALHOU ({type(erro).__name__}: {str(erro)[:300]})")
 
-if Path("token_upload.json").exists():
+if Path("token_envio.json").exists():
     from atualizar_links_drive_publico import servico_de_envio
 
-    envio = servico_de_envio(Path("token_upload.json"))
+    envio = servico_de_envio(Path("token_envio.json"))
     if envio is None:
         falhas += 1
         print("Drive (envio à pasta pública): FALHOU (token não renovou)")

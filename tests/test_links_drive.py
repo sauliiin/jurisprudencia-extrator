@@ -25,21 +25,36 @@ class _Chamada:
 
 
 class DriveFalso:
-    """files().list() devolve os filhos de uma pasta; files().create() guarda o que foi criado."""
+    """files().list() devolve os filhos de uma pasta (ou, na busca por nome, as pastas do app);
+    files().create() e permissions().create() guardam o que foi criado."""
 
-    def __init__(self, filhos: dict[str, list[dict]] | None = None) -> None:
+    def __init__(self, filhos: dict[str, list[dict]] | None = None, do_app: list[dict] | None = None) -> None:
         self.filhos = filhos or {}
+        self.do_app = do_app or []
         self.criados: list[dict] = []
+        self.permissoes: list[tuple[str, dict]] = []
 
     def files(self):
         return self
 
+    def permissions(self):
+        drive = self
+
+        class _Permissoes:
+            def create(self, fileId: str, body: dict, **_):
+                drive.permissoes.append((fileId, body))
+                return _Chamada({"id": "perm"})
+
+        return _Permissoes()
+
     def list(self, q: str, **_):
+        if q.startswith("name = "):
+            return _Chamada({"files": self.do_app})
         pasta = q.split("'")[1]
         return _Chamada({"files": self.filhos.get(pasta, [])})
 
     def create(self, body: dict, media_body=None, **_):
-        novo = {"id": f"novo-{len(self.criados)}", "name": body["name"], "parents": body["parents"]}
+        novo = {"id": f"novo-{len(self.criados)}", "name": body["name"], "parents": body.get("parents", [])}
         if media_body is not None:
             novo["conteudo"] = Path(media_body._filename).read_bytes()
         self.criados.append(novo)
@@ -141,12 +156,12 @@ def test_arquivo_apagado_na_origem_conta_falha_e_os_outros_seguem(tmp_path, monk
 
 
 def test_sem_token_de_envio_so_avisa(tmp_path, capsys):
-    assert links.servico_de_envio(tmp_path / "token_upload.json") is None
+    assert links.servico_de_envio(tmp_path / "token_envio.json") is None
     assert "não são enviadas" in capsys.readouterr().out
 
 
 def test_token_de_envio_vencido_so_avisa_e_nao_derruba_o_passo(tmp_path, monkeypatch, capsys):
-    token = tmp_path / "token_upload.json"
+    token = tmp_path / "token_envio.json"
     token.write_text("{}", encoding="utf-8")
 
     class Vencido:
@@ -161,3 +176,23 @@ def test_token_de_envio_vencido_so_avisa_e_nao_derruba_o_passo(tmp_path, monkeyp
     assert "invalid_grant" in saida
     assert "--autorizar-envio" in saida
     assert token.read_text(encoding="utf-8") == "{}"  # o token vencido não é sobrescrito
+
+
+def test_pasta_do_app_ja_criada_e_reaproveitada():
+    drive = DriveFalso(do_app=[{"id": "pasta-do-app"}])
+    assert links.pasta_de_envio(drive) == "pasta-do-app"
+    assert drive.criados == []
+    assert drive.permissoes == []
+
+
+def test_pasta_do_app_nasce_aberta_so_para_leitura():
+    drive = DriveFalso()
+
+    pasta = links.pasta_de_envio(drive)
+
+    assert [(c["name"], c["id"]) for c in drive.criados] == [(links.PASTA_ENVIO, pasta)]
+    assert drive.permissoes == [(pasta, {"type": "anyone", "role": "reader"})]
+
+
+def test_envio_usa_so_o_escopo_que_o_google_libera_sem_verificacao():
+    assert links.ESCOPOS_ENVIO == ["https://www.googleapis.com/auth/drive.file"]

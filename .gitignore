@@ -2,6 +2,7 @@
 credentials.json
 token.json
 token_upload.json
+token_envio.json
 .env
 .env.*
 !.env.example
