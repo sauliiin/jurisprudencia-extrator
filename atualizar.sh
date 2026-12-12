@@ -37,7 +37,14 @@ PASTA_PUBLICA_VOTOS="1LW-tLhZfsc8l1-vBFqrFK86rtuUPIDer"
 echo "== 1/5 Organizando votos por lei/ato (baixar_e_organizar_por_ato.py) =="
 # A cópia organizada por lei/ato é só local; a tarefa agendada pula este passo (ORGANIZAR=0).
 if [ "${ORGANIZAR:-1}" = "1" ]; then
+  # Erros aqui (ex.: arquivo apagado do Drive) só afetam a cópia local: avisa e segue.
+  set +e
   "$PY" -u baixar_e_organizar_por_ato.py --continuar
+  status=$?
+  set -e
+  if [ "$status" -ne 0 ]; then
+    echo "[aviso] baixar_e_organizar_por_ato.py terminou com erros (veja acima). Seguindo com o acervo."
+  fi
 else
   echo "Pulado (ORGANIZAR=0)."
 fi
