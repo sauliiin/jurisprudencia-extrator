@@ -3,7 +3,7 @@
 #
 #   aws/publicar.sh infra      cria/atualiza a pilha (ECR, S3, ECS, agenda, alerta)
 #   aws/publicar.sh imagem     monta a imagem e envia ao ECR
-#   aws/publicar.sh segredos   grava no SSM o login do SIF, o token do Google e a chave de push
+#   aws/publicar.sh segredos   grava no SSM o login do SIF, os tokens do Google e a chave de push
 #   aws/publicar.sh estado     envia os bancos e as pastas brutas locais ao S3 (primeira vez)
 #   aws/publicar.sh rodar      roda a tarefa agora e espera ela terminar
 #   aws/publicar.sh rodar verificar   só confere o acesso ao Drive e ao SIF, a partir da AWS
@@ -68,6 +68,8 @@ segredos() {
   grava sif-senha "$tmp/senha"
   grava google-token token.json
   grava google-credenciais credentials.json
+  # Escrita no Drive, para subir à pasta pública o que ainda não tem link (opcional).
+  if [ -s token_upload.json ]; then grava google-token-envio token_upload.json; fi
   if aws ssm get-parameter --name "$SSM/github-chave" >/dev/null 2>&1; then
     echo "  $SSM/github-chave já existe (mantida)"
   else

@@ -11,7 +11,7 @@
 # Testes: SEM_PUBLICAR=1 faz o commit sem push e não grava o estado; ESTADO_DIR=/pasta usa uma pasta
 # no lugar do S3. SIF_USER/SIF_PASS no ambiente e token.json/credentials.json já presentes em /app
 # dispensam o SSM.
-# Diagnóstico: `tarefa_diaria.sh verificar` só confere o acesso (token do Drive, login no SIF e o PDF
+# Diagnóstico: `tarefa_diaria.sh verificar` só confere o acesso (tokens do Drive, login no SIF e o PDF
 # de um auto já conhecido, ou o de AUTO_TESTE) e sai, sem rodar o extrator nem publicar.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -61,6 +61,11 @@ if [ -z "${SIF_PASS:-}" ]; then SIF_PASS="$(parametro sif-senha)"; fi
 export SIF_USER SIF_PASS
 [ -s token.json ] || parametro google-token > token.json
 [ -s credentials.json ] || parametro google-credenciais > credentials.json
+# Token de escrita para a pasta pública do Drive: opcional (sem ele, decisões novas ficam sem link).
+if [ ! -s token_upload.json ] && ! parametro google-token-envio > token_upload.json 2>/dev/null; then
+  rm -f token_upload.json
+  echo "[aviso] sem $PARAMETROS_SSM/google-token-envio: decisões novas não vão para a pasta pública."
+fi
 # Sem navegador para autorizar o Drive, sem a cópia local por lei/ato e com a fonte de autos por navegador.
 export SEM_INTERACAO=1 ORGANIZAR=0 FONTE_AUTOS="${FONTE_AUTOS:-conectores.sif_navegador}"
 
@@ -94,6 +99,19 @@ try:
 except Exception as erro:
     falhas += 1
     print(f"Drive: FALHOU ({type(erro).__name__}: {str(erro)[:300]})")
+
+if Path("token_upload.json").exists():
+    from atualizar_links_drive_publico import servico_de_envio
+
+    envio = servico_de_envio(Path("token_upload.json"))
+    if envio is None:
+        falhas += 1
+        print("Drive (envio à pasta pública): FALHOU (token não renovou)")
+    else:
+        envio.about().get(fields="user(kind)").execute()
+        print("Drive (envio à pasta pública): ok (token renovado)")
+else:
+    print("Drive (envio à pasta pública): sem token, envio desligado")
 
 auto = os.environ.get("AUTO_TESTE")
 if not auto:

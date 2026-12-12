@@ -55,8 +55,9 @@ echo "== 2/5 Atualizando acervo público de votos (preparar_acervo_publico.py) =
 
 echo
 echo "== 3/5 Atualizando links públicos do Drive (atualizar_links_drive_publico.py) =="
-# Retorna 1 quando há arquivos ainda sem link público (normal: eles continuam pesquisáveis
-# até serem sincronizados com a pasta pública). Não é motivo para abortar a atualização.
+# Com token_upload.json (escrita no Drive), sobe antes à pasta pública o que ainda não está lá.
+# Retorna 1 quando sobram arquivos sem link público (sem esse token, ou com falha de envio): eles
+# continuam pesquisáveis, só sem o PDF. Não é motivo para abortar a atualização.
 set +e
 "$PY" -u atualizar_links_drive_publico.py "$PASTA_PUBLICA_VOTOS"
 status=$?

@@ -7,6 +7,15 @@ O índice original guarda o file_id do Drive de origem. Quando os arquivos são
 copiados/enviados para uma nova pasta pública, eles ganham outros IDs. Este
 script lista a pasta pública, casa os arquivos pelo nome gerado em
 votos_brutos/<instancia>/ e grava drive_preview_url/drive_view_url no JSONL.
+
+Com um token de escrita (token_upload.json, escopo drive), antes de casar ele sobe
+à pasta pública a cópia bruta de cada decisão publicada que ainda não está lá, na
+subpasta da instância e com o mesmo nome. A cópia que faltar aqui é baixada de
+novo do Drive de origem. Sem esse token, ou com ele vencido, só avisa.
+
+    python3 atualizar_links_drive_publico.py <pasta>                    # envia e casa
+    python3 atualizar_links_drive_publico.py <pasta> --sem-envio        # só casa
+    python3 atualizar_links_drive_publico.py <pasta> --autorizar-envio  # cria o token
 """
 
 from __future__ import annotations
@@ -19,10 +28,26 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from baixar_e_organizar_por_ato import FOLDER_MIME, _load_creds, _new_service
+from google.auth.exceptions import RefreshError
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaFileUpload
+
+from baixar_e_organizar_por_ato import (
+    FOLDER_MIME,
+    DownloadItem,
+    _do_download,
+    _load_creds,
+    _new_service,
+    _retry,
+)
 from caminhos import no_site
 
 MARCO_DEFAULT = "marco_atualizacao.json"
+ESCOPOS_ENVIO = ["https://www.googleapis.com/auth/drive"]
 
 
 def _now_iso() -> str:
@@ -99,8 +124,17 @@ def _drive_preview_url(file_id: str) -> str:
     return f"https://drive.google.com/file/d/{quote(file_id, safe='')}/preview"
 
 
-def _nomes_locais(indice_path: Path) -> dict[str, str]:
-    """file_id -> nome do arquivo em votos_brutos/, lido do índice SQLite local.
+def _relativo(caminho: str) -> Path:
+    """Parte do caminho depois de votos_brutos/ (instância/arquivo): o índice guarda o caminho
+    absoluto da máquina que baixou, que muda de uma pasta (ou de um computador) para outra."""
+    partes = Path(caminho or "").parts
+    if "votos_brutos" in partes:
+        return Path(*partes[len(partes) - partes[::-1].index("votos_brutos") :])
+    return Path(Path(caminho or "").name)
+
+
+def _caminhos_locais(indice_path: Path) -> dict[str, Path]:
+    """file_id -> caminho relativo em votos_brutos/ (instância/arquivo), lido do índice SQLite local.
 
     O JSONL publicado não traz mais caminho_bruto (é um caminho desta máquina).
     """
@@ -112,7 +146,110 @@ def _nomes_locais(indice_path: Path) -> dict[str, str]:
         rows = con.execute("SELECT file_id, caminho_bruto FROM votos").fetchall()
     finally:
         con.close()
-    return {file_id: Path(caminho or "").name for file_id, caminho in rows}
+    return {file_id: _relativo(caminho) for file_id, caminho in rows}
+
+
+def autorizar_envio(credentials: Path, token: Path) -> None:
+    """Abre o navegador para autorizar o envio à pasta pública e grava o token de escrita."""
+    flow = InstalledAppFlow.from_client_secrets_file(str(credentials), ESCOPOS_ENVIO)
+    token.write_text(flow.run_local_server(port=0).to_json(), encoding="utf-8")
+    print(f"Token de envio gravado em {token}.", flush=True)
+
+
+def servico_de_envio(token: Path):
+    """Drive com escrita para subir o que falta à pasta pública, ou None (só avisa) sem token válido."""
+    if not token.exists():
+        print(f"[aviso] {token.name} ausente: decisões sem link público não são enviadas.", flush=True)
+        return None
+    credenciais = Credentials.from_authorized_user_file(str(token), ESCOPOS_ENVIO)
+    if not credenciais.valid:
+        try:
+            credenciais.refresh(Request())
+        except RefreshError as exc:
+            print(
+                f"[aviso] {token.name} não renovou ({exc.args[0] if exc.args else exc}); nada é enviado. "
+                "Autorize de novo: python3 atualizar_links_drive_publico.py <pasta> --autorizar-envio",
+                flush=True,
+            )
+            return None
+        token.write_text(credenciais.to_json(), encoding="utf-8")
+    return build("drive", "v3", credentials=credenciais, cache_discovery=False)
+
+
+def _subpasta(envio, pai: str, nome: str, subpastas: dict[str, str]) -> str:
+    if nome not in subpastas:
+        corpo = {"name": nome, "mimeType": FOLDER_MIME, "parents": [pai]}
+        criada = _retry(
+            lambda: envio.files().create(body=corpo, fields="id", supportsAllDrives=True).execute(),
+            what=f"Criar pasta {nome}",
+        )
+        subpastas[nome] = criada["id"]
+    return subpastas[nome]
+
+
+def _enviar_um(envio, leitura, file_id: str, local: Path, pai: str) -> dict:
+    """Sobe um arquivo para a pasta pai; antes, baixa de novo da origem a cópia que faltar."""
+    if not local.is_file():
+        item = DownloadItem(file_id, local.name, None, local, local.parent.name)
+        _retry(lambda: _do_download(leitura, item), what=f"Baixar de novo {local.name}")
+    corpo = {"name": local.name, "parents": [pai]}
+    return _retry(
+        lambda: (
+            envio.files()
+            .create(
+                body=corpo,
+                media_body=MediaFileUpload(str(local), resumable=True),
+                fields="id,name,mimeType,size",
+                supportsAllDrives=True,
+            )
+            .execute()
+        ),
+        what=f"Enviar {local.name}",
+    )
+
+
+def enviar_faltantes(
+    envio,
+    leitura,
+    folder_id: str,
+    jsonl_path: Path,
+    by_name: dict[str, list[dict]],
+    caminhos: dict[str, Path],
+    pasta_local: Path,
+) -> tuple[int, int]:
+    """Sobe à pasta pública as cópias brutas das decisões do JSONL que ainda não estão lá.
+
+    Cada arquivo vai para a subpasta da instância (criada se faltar) com o nome que tem em
+    votos_brutos/, e entra em by_name, para o casamento que vem depois. A cópia que faltar em
+    pasta_local é baixada de novo do Drive de origem (leitura) pelo file_id do registro.
+    Devolve (enviados, falhas); uma falha não interrompe os demais.
+    """
+    subpastas = {
+        item["name"]: item["id"] for item in _iter_children(envio, folder_id) if item.get("mimeType") == FOLDER_MIME
+    }
+    enviados = falhas = 0
+    with jsonl_path.open(encoding="utf-8") as fh:
+        registros = [json.loads(linha) for linha in fh if linha.strip()]
+    for record in registros:
+        file_id = record.get("file_id", "")
+        relativo = caminhos.get(file_id)
+        if relativo is None or not relativo.name or relativo.name in by_name:
+            continue
+        try:
+            pai = folder_id
+            if len(relativo.parts) > 1:
+                pai = _subpasta(envio, folder_id, relativo.parts[0], subpastas)
+            criado = _enviar_um(envio, leitura, file_id, pasta_local / relativo, pai)
+        except (HttpError, OSError) as exc:
+            falhas += 1
+            print(f"[aviso] não enviado ({file_id[:8]}): {type(exc).__name__}", flush=True)
+            continue
+        by_name[relativo.name].append(criado)
+        enviados += 1
+        if enviados % 100 == 0:
+            print(f"Enviados à pasta pública: {enviados}", flush=True)
+    print(f"Enviados à pasta pública: {enviados} | falhas: {falhas}", flush=True)
+    return enviados, falhas
 
 
 def atualizar_jsonl(
@@ -156,6 +293,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--indice", default="indice_busca.db")
     parser.add_argument("--credentials", default="credentials.json")
     parser.add_argument("--token", default="token.json")
+    parser.add_argument("--token-envio", default="token_upload.json", help="Token com escrita no Drive.")
+    parser.add_argument("--votos-brutos", default="votos_brutos", help="Cópias brutas locais.")
+    parser.add_argument("--sem-envio", action="store_true", help="Só casa os links, sem enviar nada.")
+    parser.add_argument("--autorizar-envio", action="store_true", help="Cria o token de envio e sai.")
     return parser.parse_args()
 
 
@@ -166,10 +307,19 @@ def main() -> int:
         print(f"JSONL não encontrado: {jsonl_path}")
         return 2
 
+    if args.autorizar_envio:
+        autorizar_envio(Path(args.credentials), Path(args.token_envio))
+        return 0
+
     _load_creds(Path(args.credentials), Path(args.token))
     service = _new_service(Path(args.token))
     by_name = listar_arquivos(service, args.folder_id)
-    total, matched, duplicates = atualizar_jsonl(jsonl_path, by_name, _nomes_locais(Path(args.indice)))
+    caminhos = _caminhos_locais(Path(args.indice))
+    envio = None if args.sem_envio else servico_de_envio(Path(args.token_envio))
+    if envio is not None:
+        enviar_faltantes(envio, service, args.folder_id, jsonl_path, by_name, caminhos, Path(args.votos_brutos))
+    nomes = {file_id: relativo.name for file_id, relativo in caminhos.items()}
+    total, matched, duplicates = atualizar_jsonl(jsonl_path, by_name, nomes)
 
     missing = total - matched
     marco_path = no_site(args.marco)

@@ -49,8 +49,9 @@ flowchart LR
 4. **Autos de infração.** Para cada auto citado no assunto da decisão, busca o PDF na fonte de
    autos e extrai a lei, a infração, o dispositivo transgredido, o local e o autuado. A decisão é
    copiada para `pdfs_por_lei_e_ato/<instância>/<LEI>/<ATO>/`.
-5. **Publicação.** Grava `site_data/votos.jsonl`, `pareceres.jsonl` e `legislacao.jsonl` na pasta
-   do site, com os links públicos do Drive.
+5. **Publicação.** Sobe à pasta pública do Drive a cópia de cada decisão nova e grava
+   `site_data/votos.jsonl`, `pareceres.jsonl` e `legislacao.jsonl` na pasta do site, com o link
+   público do PDF.
 
 ## Destaques técnicos
 
