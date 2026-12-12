@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import os
 import queue
 import re
 import shutil
@@ -867,6 +868,12 @@ def _load_creds(creds_path: Path, token_path: Path) -> Credentials:
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
+        elif os.environ.get("SEM_INTERACAO") == "1":
+            # Tarefa agendada: ninguém para autorizar no navegador, então falha em vez de esperar.
+            raise RuntimeError(
+                f"{token_path} ausente ou sem renovação: autorize o Drive rodando o extrator uma vez no "
+                "computador e atualize o token da tarefa."
+            )
         else:
             flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), SCOPES)
             creds = flow.run_local_server(port=0)

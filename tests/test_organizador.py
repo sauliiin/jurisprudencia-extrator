@@ -184,3 +184,13 @@ def test_falha_passageira_continua_sendo_repetida(monkeypatch):
 
     assert bo._retry(baixar, what="Download lento.pdf") == "ok"
     assert len(esperas) == 2
+
+
+def test_tarefa_sem_interacao_nao_abre_navegador_para_o_google(tmp_path, monkeypatch):
+    monkeypatch.setenv("SEM_INTERACAO", "1")
+    (tmp_path / "credentials.json").write_text("{}")
+    monkeypatch.setattr(
+        bo.InstalledAppFlow, "from_client_secrets_file", lambda *a, **k: pytest.fail("abriu o navegador")
+    )
+    with pytest.raises(RuntimeError, match="autorize o Drive"):
+        bo._load_creds(tmp_path / "credentials.json", tmp_path / "token.json")

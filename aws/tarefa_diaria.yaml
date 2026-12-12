@@ -1,0 +1,330 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Tarefa diária do jurisprudencia-extrator: um contêiner no ECS Fargate, agendado pelo EventBridge
+  Scheduler, atualiza o acervo e publica no repositório do site. Estado no S3, segredos no SSM
+  (SecureString) e alerta por SNS quando a tarefa falha.
+
+Parameters:
+  Prefixo:
+    Type: String
+    Default: omniailab-extrator
+  Subredes:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Subredes públicas (a tarefa sai com IP público; sem NAT).
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  Horario:
+    Type: String
+    Default: cron(0 3 * * ? *)
+    Description: Quando rodar, no fuso de Brasília (padrão, 3h da manhã).
+  RepoSite:
+    Type: String
+    Default: sauliiin/jurisprudencia-juntas
+  GitNome:
+    Type: String
+    Description: Autor dos commits do acervo.
+  GitEmail:
+    Type: String
+    Description: E-mail do autor dos commits (o noreply do GitHub).
+  ParametrosSsm:
+    Type: String
+    Default: /omniailab/extrator
+    Description: Prefixo dos parâmetros sif-usuario, sif-senha, google-token, google-credenciais e github-chave.
+  EmailAlerta:
+    Type: String
+    Default: ""
+    Description: E-mail que recebe o aviso quando a tarefa falha (vazio, sem aviso). Confirme a inscrição no e-mail.
+  Cpu:
+    Type: String
+    Default: "1024"
+  Memoria:
+    Type: String
+    Default: "3072"
+
+Conditions:
+  ComAlertas: !Not [!Equals [!Ref EmailAlerta, ""]]
+
+Resources:
+  Repositorio:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Ref Prefixo
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"guarda as 3 imagens mais novas",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":3},
+          "action":{"type":"expire"}}]}
+
+  Estado:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub ${Prefixo}-estado-${AWS::AccountId}
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: versoes-antigas
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+
+  EstadoSoHttps:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Estado
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: SoHttps
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt Estado.Arn
+              - !Sub ${Estado.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /ecs/${Prefixo}
+      RetentionInDays: 30
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref Prefixo
+
+  PapelExecucao:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${Prefixo}-execucao
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  PapelTarefa:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${Prefixo}-tarefa
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: estado-e-segredos
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Estado.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub ${Estado.Arn}/*
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ParametrosSsm}/*
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+
+  Tarefa:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Ref Prefixo
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref Cpu
+      Memory: !Ref Memoria
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      EphemeralStorage:
+        SizeInGiB: 30
+      ExecutionRoleArn: !GetAtt PapelExecucao.Arn
+      TaskRoleArn: !GetAtt PapelTarefa.Arn
+      ContainerDefinitions:
+        - Name: extrator
+          Image: !Sub ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${Prefixo}:latest
+          Essential: true
+          Environment:
+            - Name: ESTADO_S3
+              Value: !Sub s3://${Estado}/estado
+            - Name: PARAMETROS_SSM
+              Value: !Ref ParametrosSsm
+            - Name: REPO_SITE
+              Value: !Ref RepoSite
+            - Name: GIT_NOME
+              Value: !Ref GitNome
+            - Name: GIT_EMAIL
+              Value: !Ref GitEmail
+            - Name: AWS_DEFAULT_REGION
+              Value: !Ref AWS::Region
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: tarefa
+
+  GrupoSeguranca:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Tarefa do extrator - somente saida (Drive, SIF, GitHub, S3 e SSM)
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+
+  PapelAgenda:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${Prefixo}-agenda
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: rodar-tarefa
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${Prefixo}:*
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !GetAtt PapelExecucao.Arn
+                  - !GetAtt PapelTarefa.Arn
+
+  Agenda:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Ref Prefixo
+      Description: Atualiza o acervo de decisoes e publica no site
+      ScheduleExpression: !Ref Horario
+      ScheduleExpressionTimezone: America/Sao_Paulo
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt PapelAgenda.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+        EcsParameters:
+          TaskDefinitionArn: !Ref Tarefa
+          LaunchType: FARGATE
+          TaskCount: 1
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              Subnets: !Ref Subredes
+              SecurityGroups:
+                - !Ref GrupoSeguranca
+              AssignPublicIp: ENABLED
+
+  Alertas:
+    Type: AWS::SNS::Topic
+    Condition: ComAlertas
+    Properties:
+      TopicName: !Sub ${Prefixo}-alertas
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref EmailAlerta
+
+  AlertasPodemReceber:
+    Type: AWS::SNS::TopicPolicy
+    Condition: ComAlertas
+    Properties:
+      Topics: [!Ref Alertas]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RegraDeFalha
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref Alertas
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt RegraFalha.Arn
+
+  # Avisa quando a tarefa termina com erro ou nem chega a começar.
+  RegraFalha:
+    Type: AWS::Events::Rule
+    Condition: ComAlertas
+    Properties:
+      Name: !Sub ${Prefixo}-falha
+      EventPattern:
+        source: [aws.ecs]
+        detail-type: [ECS Task State Change]
+        detail:
+          clusterArn: [!GetAtt Cluster.Arn]
+          lastStatus: [STOPPED]
+          $or:
+            - containers:
+                exitCode:
+                  - anything-but: 0
+            - stopCode: [TaskFailedToStart]
+      Targets:
+        - Id: alerta
+          Arn: !Ref Alertas
+          InputTransformer:
+            InputPathsMap:
+              motivo: $.detail.stoppedReason
+              tarefa: $.detail.taskArn
+            InputTemplate: >-
+              "A tarefa diária do extrator falhou (<motivo>). Veja os logs em /ecs/omniailab-extrator. Tarefa: <tarefa>"
+
+Outputs:
+  Repositorio:
+    Value: !GetAtt Repositorio.RepositoryUri
+  BucketEstado:
+    Value: !Ref Estado
+  Cluster:
+    Value: !Ref Cluster
+  Tarefa:
+    Value: !Ref Tarefa
+  GrupoSeguranca:
+    Value: !Ref GrupoSeguranca

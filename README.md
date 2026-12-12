@@ -70,6 +70,8 @@ flowchart LR
 - **Fonte de autos plugável:** o pipeline depende só de um contrato pequeno (`entrar()` e
   `pdf_do_auto()`). O conector de produção usa login de servidor e fica fora do Git; os testes e
   quem não tem acesso usam uma pasta de PDFs (veja [conectores/](conectores/README.md)).
+- **Atualização diária na AWS:** contêiner no ECS Fargate agendado pelo EventBridge Scheduler, com
+  estado no S3, segredos no SSM, permissões mínimas e alerta por e-mail (veja abaixo).
 - **Testes sem rede:** Drive, fonte de autos e leitura de PDF são substituídos por versões falsas;
   a CI roda ruff e pytest em cada pull request.
 
@@ -101,6 +103,31 @@ Python do `.venv` se ele existir:
 
 Cada etapa também roda sozinha; opções, saídas e detalhes de cada script estão em
 [docs/pipeline.md](docs/pipeline.md).
+
+## Atualização diária na AWS
+
+```mermaid
+flowchart LR
+    A[EventBridge Scheduler<br>3h, todo dia] --> T[ECS Fargate<br>contêiner do extrator]
+    S[(S3<br>bancos e arquivos brutos)] <--> T
+    P[(SSM Parameter Store<br>segredos)] --> T
+    T -->|git push do acervo| G[jurisprudencia-juntas]
+    G -->|deploy sem tirar o site do ar| W[site]
+    T -. falhou .-> E[SNS: e-mail]
+```
+
+- **Contêiner** ([Dockerfile](Dockerfile)): Python 3.12, LibreOffice, tesseract/poppler e um Chromium
+  sem janela para a fonte de autos. Nenhuma credencial nem dado entra na imagem.
+- **Rodada** ([aws/tarefa_diaria.sh](aws/tarefa_diaria.sh)): traz o estado do S3, roda o extrator,
+  retreina a IA do site e publica com `git push`; o deploy do site troca a versão sem tirá-lo do
+  ar. O estado só volta ao S3 depois de publicar: se algo falhar, a próxima rodada refaz.
+- **Infraestrutura como código** ([aws/tarefa_diaria.yaml](aws/tarefa_diaria.yaml), CloudFormation):
+  ECR, bucket versionado e criptografado (só HTTPS), cluster, agenda e alerta. A tarefa só lê os
+  próprios parâmetros e só escreve no próprio bucket; a agenda só pode iniciar essa tarefa; o push
+  usa uma chave de deploy restrita ao repositório do site. Subrede pública só com saída, sem NAT:
+  custa cerca de US$ 1 por mês.
+- **Operação** ([aws/publicar.sh](aws/publicar.sh)): `infra`, `imagem`, `segredos` (gravados por
+  arquivo, nunca na linha de comando), `estado` e `rodar` (roda agora e acompanha).
 
 ## O índice publicado
 
@@ -137,6 +164,7 @@ conectores/                       conectores da fonte de autos (o de produção 
 scripts/verificar_acervo_publico.py  conferência do que vai a público
 scripts/autos/                    PDFs dos autos para o site (baixar, enviar ao Drive, mapear)
 atualizar.sh                      atualização completa
+Dockerfile, aws/                  tarefa diária na AWS (contêiner, rodada, CloudFormation, publicação)
 tests/                            testes sem rede
 docs/pipeline.md                  documentação detalhada
 ```

@@ -35,7 +35,12 @@ SITE_DIR="$(cd "$SITE_DIR" && pwd)"
 PASTA_PUBLICA_VOTOS="1LW-tLhZfsc8l1-vBFqrFK86rtuUPIDer"
 
 echo "== 1/5 Organizando votos por lei/ato (baixar_e_organizar_por_ato.py) =="
-"$PY" -u baixar_e_organizar_por_ato.py --continuar
+# A cópia organizada por lei/ato é só local; a tarefa agendada pula este passo (ORGANIZAR=0).
+if [ "${ORGANIZAR:-1}" = "1" ]; then
+  "$PY" -u baixar_e_organizar_por_ato.py --continuar
+else
+  echo "Pulado (ORGANIZAR=0)."
+fi
 
 echo
 echo "== 2/5 Atualizando acervo público de votos (preparar_acervo_publico.py) =="

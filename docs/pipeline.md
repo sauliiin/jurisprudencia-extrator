@@ -371,7 +371,10 @@ SITE_DIR=../jurisprudencia-juntas ./atualizar.sh
 ```
 
 Ele exige `credentials.json`, `token.json` e o `.env` com o login da fonte de
-autos na raiz (veja [Preparação](#preparação)). A publicação (IA do site, índice
+autos na raiz (veja [Preparação](#preparação)). `ORGANIZAR=0` pula o passo 1 (a
+cópia local por lei/ato), como faz a tarefa diária na AWS (`aws/`), que também roda
+com `SEM_INTERACAO=1`: se o token do Google precisar de nova autorização, ela falha
+com a mensagem em vez de esperar pelo navegador. A publicação (IA do site, índice
 da API, commit e push) fica no `atualizar_tudo.sh` do site, que chama este
 script primeiro.
 

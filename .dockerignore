@@ -1,0 +1,9 @@
+# Só o código entra na imagem. Dados, bancos, credenciais e o .env ficam de fora.
+*
+!*.py
+!atualizar.sh
+!requirements.txt
+!conectores/
+conectores/test_*
+!aws/tarefa_diaria.sh
+**/__pycache__
