@@ -61,7 +61,10 @@ from caminhos import no_site
 from fonte_autos import ErroFonteAutos, FonteDeAutos, carregar_fonte
 
 MARCO_DEFAULT = "marco_atualizacao.json"
+# Motivo antigo (antes de buscar no SIF novo): essas decisões são reprocessadas uma vez.
 MOTIVO_FORA_DO_LEGADO = "autos fora do SIF legado"
+MOTIVO_SEM_PDF = "autos sem PDF no SIF (nem no legado nem no novo)"
+TENTATIVAS_SIF = 4  # por auto, com pausas de 2, 4 e 8 s; depois a decisão fica para a próxima rodada
 PUBLIC_DRIVE_FIELDS = (
     "drive_file_id_publico",
     "drive_view_url",
@@ -585,6 +588,71 @@ def _extract_from_text(text: str) -> dict[str, str]:
     }
 
 
+# ---------- PDF do SIF novo (autos criados depois da migração) ----------
+# Duas colunas e nenhuma tabela: cada rótulo ("NOME/RAZÃO SOCIAL:") tem o valor logo abaixo, e
+# outro rótulo pode dividir a mesma linha. O valor de um campo é o recorte entre o seu rótulo, o
+# rótulo vizinho à direita e o próximo rótulo (ou cabeçalho de seção, "03 - TERMOS ...") abaixo.
+_ROTULO_NOVO = r"(?<![\wÀ-ú])[A-ZÀ-ÚÇ][A-ZÀ-ÚÇ0-9º()/$ .-]{2,}:"
+_SECAO_NOVO = r"\b\d\d - [A-ZÀ-ÚÇ]"
+# Rótulo de cada campo; varia com o tipo de documento (AI/AN, AT de interdição, AE de embargo, RO).
+_CAMPOS_NOVO = {
+    "autuado": re.compile(r"NOME/RAZÃO SOCIAL:"),
+    "infracao": re.compile(r"(DESCRIÇÃO DA INFRAÇÃO|ATO OU FATO CONSTITUTIVO D[AO] [A-ZÀ-ÚÇ ]+):"),
+    "local_constatacao": re.compile(r"LOCAL D[AE] (CONSTATAÇÃO|EXECUÇÃO):"),
+    "dispositivo_legal_transgredido": re.compile(r"DISPOSITIVO LEGAL TRANSGREDIDO:"),
+}
+# Parágrafo sem rótulo que o AT/AN põe logo abaixo do dispositivo: não faz parte dele.
+_FIM_DISPOSITIVO = re.compile(r"\s*PELO PRESENTE\b.*", re.IGNORECASE | re.DOTALL)
+# Relatório de orientação (RO): o assunto vem numa seção, não num rótulo.
+_MOTIVO_RO = re.compile(r"^\d\d - MOTIVO DA VISTORIA\s*\n(.+?)(?:\n\d\d - |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def _eh_pdf_novo(pdf) -> bool:
+    return any(page.search("NOME/RAZÃO SOCIAL:") for page in pdf.pages[:1])
+
+
+def _extract_pdf_novo(pdf) -> dict[str, str]:
+    """Campos do PDF do SIF novo, em maiúsculas como os do legado."""
+    fields = dict.fromkeys(_CAMPOS_NOVO, "")
+    for page in pdf.pages:
+        rotulos = page.search(_ROTULO_NOVO, regex=True)
+        # As colunas são as posições onde começam pelo menos dois rótulos (esquerda e direita).
+        inicios = sorted({round(r["x0"]) for r in rotulos})
+        colunas = [x for x in inicios if sum(abs(r["x0"] - x) < 3 for r in rotulos) >= 2]
+        if not colunas:
+            continue
+        rotulos = [r for r in rotulos if any(abs(r["x0"] - x) < 3 for x in colunas)]
+        # Cabeçalho de seção só na margem: "Lei 4253/85 - Art." no meio de um valor não conta.
+        secoes = [s for s in page.search(_SECAO_NOVO, regex=True) if s["x0"] < colunas[0] + 5]
+        for campo, nome in _CAMPOS_NOVO.items():
+            if fields[campo]:
+                continue
+            alvo = next((r for r in rotulos if nome.fullmatch(r["text"].strip())), None)
+            if alvo is None:
+                continue
+            vizinhos = [r["x0"] for r in rotulos if abs(r["top"] - alvo["top"]) < 3 and r["x0"] > alvo["x1"]]
+            direita = min(vizinhos, default=page.width) - 1
+            abaixo = [
+                r["top"]
+                for r in rotulos + secoes
+                if r["top"] > alvo["bottom"] + 1 and r["x0"] < direita and r["x1"] > alvo["x0"]
+            ]
+            fundo = min(abaixo, default=page.height)
+            if fundo - alvo["bottom"] < 2:
+                continue
+            recorte = page.crop((max(alvo["x0"] - 1, 0), alvo["bottom"] + 0.5, direita, fundo - 0.5))
+            valor = recorte.extract_text() or ""
+            if campo == "dispositivo_legal_transgredido":
+                valor = _FIM_DISPOSITIVO.sub("", valor)
+            fields[campo] = re.sub(r"\s+", " ", valor).strip(" ,").upper()
+    if not fields["infracao"]:
+        texto = "\n".join(page.extract_text() or "" for page in pdf.pages)
+        motivo = _MOTIVO_RO.search(texto)
+        if motivo:
+            fields["infracao"] = re.sub(r"\s+", " ", motivo.group(1)).strip().upper()
+    return fields
+
+
 def _first_lei(dispositivo: str) -> str:
     match = re.search(r"\bLEI\s+\d+[\./]\d+\b", dispositivo or "", re.IGNORECASE)
     return re.sub(r"\s+", " ", match.group(0).upper()).strip() if match else ""
@@ -592,12 +660,14 @@ def _first_lei(dispositivo: str) -> str:
 
 def _parse_auto_pdf(content: bytes) -> AutoInfo:
     with pdfplumber.open(io.BytesIO(content)) as pdf:
-        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
-        fields = _extract_from_tables(pdf)
-
-    fallback = _extract_from_text(text)
-    for key, value in fallback.items():
-        fields[key] = fields[key] or value
+        if _eh_pdf_novo(pdf):
+            fields = _extract_pdf_novo(pdf)
+        else:
+            text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+            fields = _extract_from_tables(pdf)
+            fallback = _extract_from_text(text)
+            for key, value in fallback.items():
+                fields[key] = fields[key] or value
 
     dispositivo = fields["dispositivo_legal_transgredido"]
     return AutoInfo(
@@ -669,6 +739,17 @@ class IndexStore:
                     file_id       TEXT PRIMARY KEY,
                     nome_arquivo  TEXT NOT NULL,
                     motivo        TEXT NOT NULL,
+                    updated_at    REAL NOT NULL
+                );
+
+                -- Decisões que falharam (SIF ou Drive fora do ar etc.) depois das novas tentativas:
+                -- ficam fora de votos/skips e são tentadas de novo na próxima rodada.
+                CREATE TABLE IF NOT EXISTS pendencias (
+                    file_id       TEXT PRIMARY KEY,
+                    nome_arquivo  TEXT NOT NULL,
+                    erro          TEXT NOT NULL,
+                    tentativas    INTEGER NOT NULL,
+                    primeira_vez  REAL NOT NULL,
                     updated_at    REAL NOT NULL
                 );
 
@@ -761,8 +842,36 @@ class IndexStore:
                 ),
             )
 
+    def save_pendencia(self, file_id: str, nome_arquivo: str, erro: str) -> int:
+        """Guarda a falha para a próxima rodada; devolve quantas vezes essa decisão já falhou."""
+        agora = time.time()
+        with self._lock, self.con:
+            self.con.execute(
+                """
+                INSERT INTO pendencias VALUES (?, ?, ?, 1, ?, ?)
+                ON CONFLICT(file_id) DO UPDATE SET
+                    nome_arquivo = excluded.nome_arquivo, erro = excluded.erro,
+                    tentativas = tentativas + 1, updated_at = excluded.updated_at
+                """,
+                (file_id, nome_arquivo, erro[:500], agora, agora),
+            )
+            return int(
+                self.con.execute("SELECT tentativas FROM pendencias WHERE file_id = ?", (file_id,)).fetchone()[0]
+            )
+
+    def pendencias(self) -> list[tuple[str, str, str, int]]:
+        with self._lock:
+            return self.con.execute(
+                "SELECT file_id, nome_arquivo, erro, tentativas FROM pendencias ORDER BY updated_at"
+            ).fetchall()
+
+    def skip_ids(self, motivo: str) -> set[str]:
+        with self._lock:
+            return {row[0] for row in self.con.execute("SELECT file_id FROM skips WHERE motivo = ?", (motivo,))}
+
     def save_skip(self, file_id: str, nome_arquivo: str, motivo: str) -> None:
         with self._lock, self.con:
+            self.con.execute("DELETE FROM pendencias WHERE file_id = ?", (file_id,))
             self.con.execute("DELETE FROM autos WHERE voto_file_id = ?", (file_id,))
             self.con.execute("DELETE FROM votos WHERE file_id = ?", (file_id,))
             self.con.execute("DELETE FROM votos_fts WHERE file_id = ?", (file_id,))
@@ -870,6 +979,7 @@ class IndexStore:
                 ),
             )
             self.con.execute("DELETE FROM skips WHERE file_id = ?", (record.file_id,))
+            self.con.execute("DELETE FROM pendencias WHERE file_id = ?", (record.file_id,))
 
     def import_jsonl_missing(self, path: Path) -> int:
         """Restaura no SQLite registros versionados sem substituir os locais."""
@@ -1003,14 +1113,14 @@ class AutoClient:
         numero = f"{idn}{tipo}"
         if not refresh:
             cached = self.store.get_auto(numero)
-            # Auto que não tinha PDF no SIF antigo pode estar no legado: esse vale consultar de novo.
+            # Auto que não tinha PDF pode aparecer depois (no legado ou no SIF novo): consulta de novo.
             if cached and cached.pdf_encontrado:
                 return cached
 
         def attempt() -> AutoInfo:
             self._throttle()
             conteudo = self.fonte.pdf_do_auto(numero)
-            if conteudo is None:  # fora do SIF legado
+            if conteudo is None:  # nem no legado nem no SIF novo
                 return AutoInfo(numero=numero, idn=idn, tipo=tipo)
             info = _parse_auto_pdf(conteudo)
             info.numero = numero
@@ -1018,7 +1128,7 @@ class AutoClient:
             info.tipo = tipo
             return info
 
-        info = _retry(attempt, what=f"SIF {numero}")
+        info = _retry(attempt, what=f"SIF {numero}", tentativas=TENTATIVAS_SIF)
         self.store.save_auto(info)
         return info
 
@@ -1083,8 +1193,8 @@ def _autos_unicos(texto: str) -> list[tuple[str, str]]:
     return autos
 
 
-def fora_do_sif_legado(autos: list[AutoInfo]) -> bool:
-    """A decisão cita autos, mas o SIF legado não devolveu o PDF de nenhum: ela fica de fora."""
+def autos_sem_pdf(autos: list[AutoInfo]) -> bool:
+    """A decisão cita autos, mas o SIF (legado ou novo) não devolveu o PDF de nenhum: ela fica de fora."""
     return bool(autos) and not any(auto.pdf_encontrado for auto in autos)
 
 
@@ -1117,8 +1227,8 @@ def process_item(
 
     assunto = _extract_assunto(texto)
     auto_infos = [autos.consultar_auto(idn, tipo, refresh=refresh_autos) for idn, tipo in _autos_unicos(assunto)]
-    if fora_do_sif_legado(auto_infos):
-        return ProcessResult("skip", item.file_id, item.file_name, motivo=MOTIVO_FORA_DO_LEGADO)
+    if autos_sem_pdf(auto_infos):
+        return ProcessResult("skip", item.file_id, item.file_name, motivo=MOTIVO_SEM_PDF)
     record = VotoRecord(
         file_id=item.file_id,
         nome_arquivo=item.file_name,
@@ -1167,7 +1277,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--refresh-autos",
         action="store_true",
-        help="Ignora os autos já guardados no índice e consulta todos de novo no SIF legado.",
+        help="Ignora os autos já guardados no índice e consulta todos de novo no SIF.",
     )
     parser.add_argument(
         "--manter-nao-decisoes",
@@ -1353,6 +1463,9 @@ def main() -> int:
             print(f"Índice SQLite restaurado com {imported} registros do JSONL versionado.")
 
     pending_updates = cache.pending_public_updates()
+    pendentes_antes = store.pendencias()
+    if pendentes_antes:
+        print(f"Pendências de rodadas anteriores (tentadas de novo agora): {len(pendentes_antes)}")
     items = _filtrar_items(cache.load_arquivos(), args)
     total_geral = len(items)
     already_done = 0
@@ -1366,8 +1479,16 @@ def main() -> int:
         if args.continuar:
             db_ids = store.processed_file_ids()
             processed_ids.update(db_ids)
+        # Puladas antes de existir a busca no SIF novo: agora podem entrar no acervo.
+        refazer = store.skip_ids(MOTIVO_FORA_DO_LEGADO)
+        if refazer:
+            print(f"Reprocessando {len(refazer)} decisões puladas por '{MOTIVO_FORA_DO_LEGADO}' (agora há o SIF novo).")
         before = len(items)
-        items = [item for item in items if item.file_id not in processed_ids or item.file_id in pending_updates]
+        items = [
+            item
+            for item in items
+            if item.file_id not in processed_ids or item.file_id in pending_updates or item.file_id in refazer
+        ]
         already_done = before - len(items)
         if already_done:
             sources = []
@@ -1435,7 +1556,7 @@ def main() -> int:
         print(
             f"[progresso] varridos {overall_processed}/{total_geral} ({pct:.1f}%) | "
             f"rodada {processed}/{len(items)} | "
-            f"indexados {ok} | pulados {skipped} | erros {errors} | "
+            f"indexados {ok} | pulados {skipped} | pendentes {errors} | "
             f"{rate_min:.1f} arq/min | ETA {eta_min:.1f} min",
             flush=True,
         )
@@ -1444,7 +1565,7 @@ def main() -> int:
     print_progress(force=True)
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futures = [
+        futures = {
             pool.submit(
                 process_item,
                 item,
@@ -1454,15 +1575,22 @@ def main() -> int:
                 args.refresh_autos,
                 not args.manter_nao_decisoes,
                 pending_updates.get(item.file_id) == "modified",
-            )
+            ): item
             for item in items
-        ]
+        }
         for index, future in enumerate(as_completed(futures), start=1):
             try:
                 result = future.result()
             except Exception as exc:
+                # Já passou pelas novas tentativas: fica pendente e volta na próxima rodada, sem
+                # derrubar a publicação do que deu certo.
+                item = futures[future]
+                vezes = store.save_pendencia(item.file_id, item.file_name, f"{type(exc).__name__}: {exc}")
                 errors += 1
-                print(f"[erro] {exc}", flush=True)
+                print(
+                    f"[pendente] {item.file_name}: {exc!r} (falhou {vezes}x; tenta de novo na próxima rodada)",
+                    flush=True,
+                )
                 continue
 
             if result.status == "ok" and result.record:
@@ -1505,12 +1633,13 @@ def main() -> int:
     print("Concluído.")
     print(f"Votos indexados       : {ok}")
     print(f"Pulados               : {skipped}")
-    print(f"Erros                 : {errors}")
+    print(f"Pendentes             : {errors} (tentados de novo na próxima rodada)")
     print(f"Registros no JSONL    : {exported}")
     print(f"Marco atualizado      : {marco_path}")
     print(f"Tempo                 : {elapsed / 60:.1f} min")
     print_progress(force=True)
-    return 0 if errors == 0 else 1
+    # Pendências não são falha da rodada: ficam guardadas no índice e voltam na próxima.
+    return 0
 
 
 if __name__ == "__main__":

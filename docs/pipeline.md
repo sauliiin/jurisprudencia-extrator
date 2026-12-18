@@ -34,12 +34,12 @@ indexação do Drive -> download dos arquivos -> organização por lei/ato
      descartado antes do SIF, mesmo que contenha vários `Dispositivo da decisão`
      no corpo.
    - Se for decisão, extrai protocolo, assunto e autos encontrados no voto.
-   - Para cada auto, consulta o SIF legado (veja "Consulta ao SIF" abaixo),
-     lê o PDF do auto e extrai:
+   - Para cada auto, consulta o SIF (legado e, se faltar lá, o SIF novo; veja
+     "Fonte dos autos" abaixo), lê o PDF do auto e extrai:
      - lei;
      - ato ou fato constitutivo da infração.
-   - Se nenhum auto da decisão estiver no SIF legado, a decisão fica de fora
-     (conta como "sem ato").
+   - Se nenhum auto da decisão tiver PDF no SIF (legado nem novo), a decisão
+     fica de fora (conta como "sem ato").
    - Copia o voto para a saída final:
 
 ```text
@@ -134,9 +134,21 @@ de 40 autos que tinham PDF no SIF antigo voltaram (de todos os anos, 2014 a 2026
 Os PDFs que voltam têm o mesmo layout e geram as mesmas pastas `LEI/ATO` (37 de 37
 na comparação com o SIF antigo).
 
+Os autos criados depois da migração não estão no legado. Para esses, o conector
+busca o auto no SIF novo pelo número, sem filtro de status (ativos e cancelados,
+como "Todos" na tela), e baixa o relatório em PDF pelo id interno. O PDF do SIF
+novo tem outro layout: duas colunas e nenhuma tabela (`NOME/RAZÃO SOCIAL`,
+`DESCRIÇÃO DA INFRAÇÃO`, `LOCAL DA CONSTATAÇÃO`, `DISPOSITIVO LEGAL TRANSGREDIDO`).
+O leitor recorta o valor de cada rótulo pela posição na página e grava os campos
+em maiúsculas, como os do legado. Num teste de carga (dezembro de 2026), o SIF
+novo aguentou 8 consultas em paralelo sem erro e sem ficar mais lento; com 12 já
+demorava 35% mais. O conector usa 8.
+
 Regra: se nenhum auto citado na decisão voltar da fonte, a decisão é
-desconsiderada (no índice público, vai para os pulados com o motivo `autos fora
-do SIF legado`; no organizador, conta como "sem ato"). Se ao menos um voltar,
+desconsiderada (no índice público, vai para os pulados com o motivo `autos sem
+PDF no SIF (nem no legado nem no novo)`; no organizador, conta como "sem ato").
+As decisões puladas antes da busca no SIF novo (motivo `autos fora do SIF
+legado`) são reprocessadas na rodada seguinte. Se ao menos um voltar,
 segue o fluxo normal. Decisão que não cita auto nenhum continua no acervo. Auto
 que o índice já conhece (de uma decisão já indexada) não é consultado de novo.
 
@@ -575,6 +587,9 @@ infração acessíveis pelo site (gravam em `site_publico/Autos/` da pasta do si
 - `votos_relatores_pdfs/` é área intermediária e pode ficar vazia ao fim.
 - A consulta de autos tem rate-limit global. Aumentar `--organize-workers` não
   passa do limite definido em `--sif-rate`.
-- Falhas transitórias de rede usam retry com backoff. Se um item estourar o
-  limite de tentativas, o erro é registrado e o pipeline segue.
+- Falhas transitórias de rede usam retry com backoff (no SIF, 4 tentativas por
+  auto). Se uma decisão estourar o limite, ela vai para a tabela `pendencias` do
+  índice (com o erro e quantas vezes já falhou) e o pipeline segue: o resto é
+  publicado e a decisão pendente é tentada de novo na rodada seguinte. Na tarefa
+  diária, o índice vai para o S3, então a pendência passa de um dia para o outro.
 - Para incluir novos formatos em um índice já salvo, use `--refresh-index`.

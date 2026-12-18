@@ -51,7 +51,7 @@ fi
 
 echo
 echo "== 2/5 Atualizando acervo público de votos (preparar_acervo_publico.py) =="
-"$PY" -u preparar_acervo_publico.py --buscar-novos
+"$PY" -u preparar_acervo_publico.py --buscar-novos --workers 8  # 8 = consultas ao SIF em paralelo
 
 echo
 echo "== 3/5 Atualizando links públicos do Drive (atualizar_links_drive_publico.py) =="

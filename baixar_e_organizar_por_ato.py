@@ -686,22 +686,30 @@ def _erro_permanente(exc: BaseException) -> bool:
     return str(status) in ("404", "410")
 
 
-def _retry(fn, *, what: str, base: float = Tuning.RETRY_BACKOFF, cap: float = Tuning.RETRY_BACKOFF_CAP):
+def _retry(
+    fn,
+    *,
+    what: str,
+    base: float = Tuning.RETRY_BACKOFF,
+    cap: float = Tuning.RETRY_BACKOFF_CAP,
+    tentativas: int | None = None,
+):
     """
     Executa fn() com backoff exponencial (dorme entre tentativas, sem busy-loop).
     Após _RETRY_MAX tentativas, levanta a exceção para quem chamou tratar (loga e
     segue) — não trava nem aborta a run. _RETRY_MAX=0 = infinito. Use só em falhas
     transitórias de rede; erros permanentes (arquivo corrompido etc.) devem ser
     tratados por quem chama, sem passar por aqui. Arquivo apagado do Drive (404/410)
-    sobe na hora, sem tentar de novo.
+    sobe na hora, sem tentar de novo. `tentativas` troca o limite _RETRY_MAX só nesta chamada.
     """
+    limite = _RETRY_MAX if tentativas is None else tentativas
     attempt = 0
     while True:
         attempt += 1
         try:
             return fn()
         except Exception as exc:
-            if _erro_permanente(exc) or (_RETRY_MAX and attempt >= _RETRY_MAX):
+            if _erro_permanente(exc) or (limite and attempt >= limite):
                 raise
             delay = min(base * (2 ** (attempt - 1)), cap)
             print(
