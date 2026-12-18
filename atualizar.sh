@@ -67,6 +67,18 @@ if [ "$status" -ne 0 ]; then
 fi
 
 echo
+echo "== 3b/5 Guardando no Drive o PDF dos autos (atualizar_autos_drive.py) =="
+# No site, o número do auto abre o PDF do Drive listado em site_publico/Autos/manifest.json. Sobe o
+# PDF dos autos novos (legado ou SIF novo) e acrescenta à lista. O que falhar volta na próxima rodada.
+set +e
+"$PY" -u atualizar_autos_drive.py
+status=$?
+set -e
+if [ "$status" -ne 0 ]; then
+  echo "[aviso] atualizar_autos_drive.py terminou com autos sem PDF no Drive. Seguindo mesmo assim."
+fi
+
+echo
 echo "== 4/5 Atualizando pareceres (preparar_pareceres.py) =="
 "$PY" -u preparar_pareceres.py
 

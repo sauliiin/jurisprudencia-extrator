@@ -39,7 +39,7 @@ parametro() {
 # toda rodada faria um commit e um deploy do site. Se a comparação falhar, publica (lado seguro).
 acervo_mudou() {
   git diff --quiet -- site_data/votos.jsonl site_data/pareceres.jsonl site_data/legislacao.jsonl \
-    site_data/entendimento.json || return 0
+    site_data/entendimento.json site_publico/Autos/manifest.json || return 0
   local resposta
   resposta=$(python3 - <<'EOF'
 import json, subprocess
@@ -182,7 +182,7 @@ else
 
   echo "== Publicação"
   git add site_data/votos.jsonl site_data/pareceres.jsonl site_data/legislacao.jsonl site_data/entendimento.json \
-    marco_atualizacao.json site_data/ia
+    marco_atualizacao.json site_data/ia site_publico/Autos/manifest.json
   git -c user.name="$GIT_NOME" -c user.email="$GIT_EMAIL" commit -q \
     -m "Atualiza acervo público: votos, pareceres, legislação e Entendimento ($(date '+%Y-%m-%d %H:%M'))"
   git show --stat --format='%h %s' HEAD | tail -n 8

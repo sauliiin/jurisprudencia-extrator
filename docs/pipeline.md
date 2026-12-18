@@ -392,7 +392,7 @@ decisão sem link; o `atualizar.sh` trata isso como aviso.
 
 Para não rodar cada script manualmente, `atualizar.sh` executa em sequência a
 organização por lei/ato, a atualização incremental de votos, os links públicos,
-os pareceres e a legislação, gravando o JSONL na pasta do site (`SITE_DIR`):
+o PDF dos autos no Drive, os pareceres e a legislação, gravando o JSONL na pasta do site (`SITE_DIR`):
 
 ```bash
 SITE_DIR=../jurisprudencia-juntas ./atualizar.sh
@@ -567,9 +567,24 @@ Os artefatos locais ou sensíveis ficam fora do Git:
 O `site_data/votos.jsonl` e o `marco_atualizacao.json` (ponto de retomada do
 acervo público) ficam versionados no repositório do site, não aqui.
 
-## PDFs Dos Autos (`scripts/autos/`)
+## PDFs Dos Autos
 
-Scripts sob demanda, fora do `atualizar.sh`, que mantêm os PDFs dos autos de
+No site, o número de cada auto abre o PDF do Drive listado em
+`site_publico/Autos/manifest.json` (`{auto: file_id}`). Auto fora da lista cai na
+página do SIF legado, que não existe para os autos do SIF novo.
+
+`atualizar_autos_drive.py` (passo 3b do `atualizar.sh`, todo dia na AWS) mantém a
+lista: pega os autos com PDF citados em `site_data/votos.jsonl`, baixa da fonte
+de autos (o legado e, se der 404 lá, o SIF novo) o PDF dos que faltam, sobe cada
+um para a subpasta `autos` da pasta pública do app (`token_envio.json`, escopo
+`drive.file`) e grava a lista. É retomável, e o que falhar volta na rodada
+seguinte. Antes de subir, confere se o número impresso no PDF é o do auto pedido:
+o legado às vezes devolve o PDF de outro auto (pedido o `20220007520AF`, veio o
+`20220006273AN`), e esse PDF não sobe.
+
+### Scripts sob demanda (`scripts/autos/`)
+
+Scripts fora do `atualizar.sh`, usados na carga inicial, que mantêm os PDFs dos autos de
 infração acessíveis pelo site (gravam em `site_publico/Autos/` da pasta do site):
 
 1. `scripts/autos/baixar_autos.py` baixa da fonte de autos os PDFs dos autos

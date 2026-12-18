@@ -162,6 +162,7 @@ preparar_acervo_publico.py        índice das decisões e votos.jsonl público (
 preparar_pareceres.py             pareceres e legislação (OCR, riscado, artigos)
 legislacao.py                     HTML -> texto com riscado; divisão em artigos
 atualizar_links_drive_publico.py  links da cópia pública de cada decisão
+atualizar_autos_drive.py          PDF dos autos no Drive e a lista que o site usa
 fonte_autos.py                    contrato da fonte de autos e leitura de pasta
 caminhos.py                       pasta do site (SITE_DIR)
 conectores/                       conectores da fonte de autos (o de produção fica fora do Git)
