@@ -5,5 +5,8 @@
 !requirements.txt
 !conectores/
 conectores/test_*
+!autos_pbh/pyproject.toml
+!autos_pbh/README.md
+!autos_pbh/src/
 !aws/tarefa_diaria.sh
 **/__pycache__

@@ -6,3 +6,5 @@ google-auth-oauthlib
 pdfplumber
 requests
 docx2txt
+# Leitura dos PDFs de autos e relatórios de vistoria, no próprio repositório.
+./autos_pbh

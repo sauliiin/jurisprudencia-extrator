@@ -47,8 +47,8 @@ flowchart LR
 3. **Filtro.** Atas, pautas, controles de votação e documentos sem `DISPOSITIVO DA DECISÃO` saem
    antes de qualquer consulta externa.
 4. **Autos de infração.** Para cada auto citado no assunto da decisão, busca o PDF na fonte de
-   autos e extrai a lei, a infração, o dispositivo transgredido, o local e o autuado. A decisão é
-   copiada para `pdfs_por_lei_e_ato/<instância>/<LEI>/<ATO>/`.
+   autos e extrai a lei, a infração, o dispositivo transgredido, o local e o autuado com o pacote
+   [`autos_pbh`](autos_pbh/README.md), que lê os dois formatos do SIF. A decisão é copiada para `pdfs_por_lei_e_ato/<instância>/<LEI>/<ATO>/`.
 5. **Publicação.** Sobe à pasta pública do Drive a cópia de cada decisão nova e grava
    `site_data/votos.jsonl`, `pareceres.jsonl` e `legislacao.jsonl` na pasta do site, com o link
    público do PDF.
@@ -68,6 +68,10 @@ flowchart LR
   O texto passa pelo HTML do LibreOffice, que mantém o risco; os trechos riscados viram posições
   no texto e cada lei é dividida em artigos (ou itens, nas tabelas de penalidades), com capítulo e
   seção.
+- **Leitura dos autos como pacote:** [`autos_pbh`](autos_pbh/README.md) lê o PDF do auto (SIF
+  legado, em tabelas, e SIF novo, em duas colunas) e o relatório de vistoria. É tipado (mypy
+  strict), testado com PDFs sintéticos e instalável à parte, pelo Git com etiqueta, para que a API
+  do site use a mesma leitura.
 - **Fonte de autos plugável:** o pipeline depende só de um contrato pequeno (`entrar()` e
   `pdf_do_auto()`). O conector de produção usa login de servidor e fica fora do Git; os testes e
   quem não tem acesso usam uma pasta de PDFs (veja [conectores/](conectores/README.md)).
@@ -154,6 +158,12 @@ ruff check . && ruff format --check .
 pytest --cov
 ```
 
+O pacote `autos_pbh` tem a CI própria (ruff, mypy strict e pytest com cobertura mínima de 90%):
+
+```bash
+cd autos_pbh && pip install -e . --group dev && mypy && pytest --cov
+```
+
 ## Estrutura
 
 ```text
@@ -165,6 +175,7 @@ atualizar_links_drive_publico.py  links da cópia pública de cada decisão
 atualizar_autos_drive.py          PDF dos autos no Drive e a lista que o site usa
 fonte_autos.py                    contrato da fonte de autos e leitura de pasta
 caminhos.py                       pasta do site (SITE_DIR)
+autos_pbh/                        pacote: leitura do PDF do auto e do relatório de vistoria
 conectores/                       conectores da fonte de autos (o de produção fica fora do Git)
 scripts/verificar_acervo_publico.py  conferência do que vai a público
 scripts/autos/                    PDFs dos autos para o site (baixar, enviar ao Drive, mapear)

@@ -512,6 +512,11 @@ de sessão.
 | `.docx` | `docx2txt`. |
 | `.doc` | Conversão para texto via LibreOffice. |
 
+O PDF de cada auto citado é lido pelo pacote [`autos_pbh`](../autos_pbh/README.md):
+tabelas no SIF legado, recorte por coluna no SIF novo. Além dos campos que o acervo
+usa, o pacote devolve o número impresso, a data da constatação e o prazo de defesa,
+que o site do relator usa.
+
 Se uma dependência opcional estiver ausente, o script avisa no início. Arquivos
 que não puderem ser lidos entram na contagem `Sem ato`.
 

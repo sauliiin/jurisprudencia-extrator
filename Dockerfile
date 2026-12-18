@@ -23,6 +23,7 @@ RUN curl -fsS https://api.github.com/meta \
 
 WORKDIR /app
 COPY requirements.txt .
+COPY autos_pbh ./autos_pbh
 # numpy e scipy: o retreino da IA do site, que roda no clone do jurisprudencia-juntas.
 RUN pip install -r requirements.txt playwright==1.66.0 numpy scipy \
     && python -m playwright install --with-deps --only-shell chromium \

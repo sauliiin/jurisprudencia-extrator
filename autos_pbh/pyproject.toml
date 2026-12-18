@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autos-pbh"
+dynamic = ["version"]
+description = "Leitura dos PDFs de autos fiscais e de relatórios de vistoria da Prefeitura de Belo Horizonte (SIF legado e SIF novo)."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Saulo Hugo Rossi" }]
+dependencies = ["pdfplumber>=0.11,<0.12"]
+classifiers = [
+    "Natural Language :: Portuguese (Brazilian)",
+    "Programming Language :: Python :: 3",
+    "Topic :: Text Processing",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = ["mypy==2.5.0", "pytest==9.1.1", "pytest-cov==7.1.0", "ruff==0.17.3"]
+
+[tool.hatch.version]
+path = "src/autos_pbh/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autos_pbh"]
+
+[tool.ruff]
+extend = "../pyproject.toml"
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src", "tests"]
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+source = ["autos_pbh"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true

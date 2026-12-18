@@ -151,28 +151,7 @@ def test_decisao_entra_ou_fica_de_fora(
         assert resultado.motivo == pap.MOTIVO_SEM_PDF
 
 
-# ---------- Leitura do PDF do auto ----------
-
-
-def test_campos_lidos_do_texto_do_auto() -> None:
-    texto = (
-        f"NOME (RAZÃO SOCIAL OU PESSOA FÍSICA): {AUTUADO}\n"
-        "NOME FANTASIA: PADARIA\n"
-        "ATO OU FATO CONSTITUTIVO DA INFRAÇÃO: DEIXAR DE ROÇAR O LOTE\n"
-        "DESCRIÇÃO COMPLEMENTAR: mato alto\n"
-        "DISPOSITIVO LEGAL TRANSGREDIDO: LEI 8616/03 - ART. 12\n"
-        "DATA DE VISTORIA: 01/02/2025\n"
-    )
-
-    campos = pap._extract_from_text(texto)
-
-    assert campos["autuado"] == AUTUADO
-    assert campos["infracao"] == "DEIXAR DE ROÇAR O LOTE"
-    assert campos["dispositivo_legal_transgredido"] == "LEI 8616/03 - ART. 12"
-    assert pap._first_lei(campos["dispositivo_legal_transgredido"]) == "LEI 8616/03"
-
-
-# ---------- PDF do SIF novo (duas colunas, sem tabelas) ----------
+# ---------- PDF do auto: leitura pelo pacote autos_pbh, convertida em AutoInfo ----------
 
 
 def _pdf_com_textos(textos: list[tuple[float, float, str]]) -> bytes:
@@ -244,7 +223,7 @@ def _auto_do_sif_novo(com_iptu: bool) -> bytes:
 
 
 @pytest.mark.parametrize("com_iptu", [True, False])
-def test_campos_do_pdf_do_sif_novo_por_coluna(com_iptu: bool) -> None:
+def test_auto_lido_pelo_pacote_vira_auto_info(com_iptu: bool) -> None:
     info = pap._parse_auto_pdf(_auto_do_sif_novo(com_iptu))
 
     assert info.pdf_encontrado
@@ -293,59 +272,3 @@ def test_auto_com_erro_no_sif_desiste_depois_das_tentativas(
     with pytest.raises(pap.ErroFonteAutos, match="503"):
         pap.AutoClient(store, 1000, FonteForaDoAr()).consultar_auto("20260000001", "AI")
     assert FonteForaDoAr.consultas == pap.TENTATIVAS_SIF
-
-
-def test_auto_de_interdicao_do_sif_novo_sem_o_paragrafo_abaixo_do_dispositivo() -> None:
-    esq, dir_ = 32, 309
-    pdf = _pdf_com_textos(
-        [
-            (259, 33, "AUTO DE INTERDIÇÃO 20260000001AT"),
-            (esq, 76, "NOME/RAZÃO SOCIAL:"),
-            (dir_, 76, "CPF/CNPJ:"),
-            (esq, 86, AUTUADO),
-            (esq, 103, "02 - TERMOS DA INFRAÇÃO COMETIDA"),
-            (esq, 119, "LOCAL DA CONSTATAÇÃO:"),
-            (esq, 129, "AVENIDA BRASIL, 100, Centro, Belo Horizonte/MG"),
-            (esq, 145, "ATO OU FATO CONSTITUTIVO DA INTERDIÇÃO:"),
-            (esq, 155, "Exercer atividade sem possibilidade de regularização."),
-            (esq, 172, "DISPOSITIVO LEGAL TRANSGREDIDO:"),
-            (esq, 182, "Lei 8616/03 - Art. 317, III"),
-            (esq, 192, "Pelo presente, o autuado fica obrigado a manter a atividade interditada."),
-            (esq, 208, "TIPO DE INTERDIÇÃO:"),
-            (esq, 218, "Parcial"),
-        ]
-    )
-
-    info = pap._parse_auto_pdf(pdf)
-
-    assert info.infracao == "EXERCER ATIVIDADE SEM POSSIBILIDADE DE REGULARIZAÇÃO."
-    assert info.dispositivo_legal_transgredido == "LEI 8616/03 - ART. 317, III"
-    assert info.lei == "LEI 8616/03"
-
-
-def test_relatorio_de_orientacao_do_sif_novo_usa_o_motivo_da_vistoria() -> None:
-    esq, dir_ = 32, 309
-    pdf = _pdf_com_textos(
-        [
-            (259, 33, "RELATÓRIO DE ORIENTAÇÃO 20260000001RO"),
-            (esq, 60, "01 - IDENTIFICAÇÃO DO FISCALIZADO"),
-            (esq, 76, "NOME/RAZÃO SOCIAL:"),
-            (dir_, 76, "NOME FANTASIA:"),
-            (esq, 86, AUTUADO),
-            (esq, 103, "02 - DADOS DA VISTORIA"),
-            (esq, 119, "LOCAL DE EXECUÇÃO:"),
-            (dir_, 119, "ÍNDICE CADASTRAL (Nº IPTU):"),
-            (esq, 129, "RUA DAS FLORES, 10, Centro, Belo Horizonte/MG"),
-            (esq, 146, "03 - MOTIVO DA VISTORIA"),
-            (esq, 156, "ORIENTAÇÃO SOBRE POLUIÇÃO SONORA"),
-            (esq, 172, "04 - ORIENTAÇÕES"),
-            (esq, 182, "ADEQUAR O ISOLAMENTO ACÚSTICO"),
-        ]
-    )
-
-    info = pap._parse_auto_pdf(pdf)
-
-    assert info.autuado == AUTUADO
-    assert info.local_constatacao == "RUA DAS FLORES, 10, CENTRO, BELO HORIZONTE/MG"
-    assert info.infracao == "ORIENTAÇÃO SOBRE POLUIÇÃO SONORA"
-    assert (info.dispositivo_legal_transgredido, info.lei) == ("", "")

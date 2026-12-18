@@ -25,7 +25,7 @@ addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
 source = ["."]
-omit = ["tests/*", "conectores/*", "scripts/*"]
+omit = ["tests/*", "conectores/*", "scripts/*", "autos_pbh/*"]
 
 [tool.coverage.report]
 show_missing = false

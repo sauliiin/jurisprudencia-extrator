@@ -20,7 +20,6 @@ legado, fica de fora do acervo (vai para os pulados).
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import re
 import shutil
@@ -33,8 +32,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pdfplumber
-
+from autos_pbh import ler_auto, padrao_nome
 from baixar_e_organizar_por_ato import (
     _DECISAO_RE,
     AUTO_RE,
@@ -150,39 +148,6 @@ AUTUADO_MASCARA = "[AUTUADO]"
 AUTUADO_MIN_CHARS = 5
 
 
-def _sem_acento(ch: str) -> str:
-    import unicodedata
-
-    return "".join(c for c in unicodedata.normalize("NFKD", ch) if not unicodedata.combining(c)).casefold()
-
-
-# O SIF grava os nomes sem acento ("PARTICIPACOES") e o voto às vezes com acento
-# ("PARTICIPAÇÕES"): cada letra casa com as variantes acentuadas dela.
-_VARIANTES_LETRA: dict[str, str] = {}
-for _codigo in range(0x41, 0x250):
-    _ch = chr(_codigo)
-    if _ch.isalpha() and len(_sem_acento(_ch)) == 1:
-        _VARIANTES_LETRA[_sem_acento(_ch)] = _VARIANTES_LETRA.get(_sem_acento(_ch), "") + _ch
-
-
-def _padrao_nome(nome: str) -> str:
-    def letra(ch: str) -> str:
-        variantes = _VARIANTES_LETRA.get(_sem_acento(ch)) if ch.isalpha() else None
-        return f"[{re.escape(variantes)}]" if variantes else re.escape(ch)
-
-    # Entre as palavras, qualquer pontuação: "S/A" casa com "S.A." e "LTDA. - EPP" com
-    # "LTDA - EPP". Onde o nome tem espaço, exige ao menos um separador; onde tem só
-    # pontuação ("INFRA-ESTRUTURA"), aceita também as palavras coladas.
-    partes = re.split(r"([\W_]+)", nome.strip())
-    padrao = ""
-    for i, parte in enumerate(partes):
-        if i % 2 == 0:
-            padrao += "".join(letra(ch) for ch in parte)
-        elif partes[i - 1] and partes[i + 1]:
-            padrao += r"[\W_]+" if re.search(r"\s", parte) else r"[\W_]*"
-    return r"(?<!\w)" + padrao + r"(?!\w)"
-
-
 def _mascara_autuados(nomes: Iterable[str]) -> re.Pattern | None:
     """Regex que acha os autuados no texto, sem diferenciar caixa, acento e espaços."""
     variantes: set[str] = set()
@@ -195,7 +160,7 @@ def _mascara_autuados(nomes: Iterable[str]) -> re.Pattern | None:
         return None
     # Mais longo primeiro: "X LTDA - ME" antes de "X LTDA".
     ordem = sorted(variantes, key=len, reverse=True)
-    return re.compile("|".join(_padrao_nome(v) for v in ordem), re.IGNORECASE)
+    return re.compile("|".join(padrao_nome(v) for v in ordem), re.IGNORECASE)
 
 
 def _payload_publico(payload: dict) -> dict:
@@ -468,217 +433,18 @@ def buscar_atualizacoes_drive(
     return stats
 
 
-def _norm_label(value: str) -> str:
-    import unicodedata
-
-    value = unicodedata.normalize("NFKD", value)
-    value = "".join(ch for ch in value if not unicodedata.combining(ch))
-    value = value.casefold()
-    return re.sub(r"[^a-z0-9]+", " ", value).strip()
-
-
-def _clean_value(value: str) -> str:
-    value = re.sub(r"\s+", " ", value or "").strip(" :-")
-    words = value.split()
-    if len(words) >= 2 and len(words) % 2 == 0:
-        half = len(words) // 2
-        if words[:half] == words[half:]:
-            value = " ".join(words[:half])
-    return value
-
-
-def _cell_value(cell: str, label: str) -> str:
-    if not cell:
-        return ""
-    lines = [ln.strip() for ln in str(cell).splitlines() if ln.strip()]
-    if not lines:
-        return ""
-    label_norm = _norm_label(label)
-    first_norm = _norm_label(lines[0])
-    if label_norm not in first_norm:
-        return ""
-    if len(lines) > 1:
-        return _clean_value(" ".join(lines[1:]))
-    if ":" in lines[0]:
-        return _clean_value(lines[0].split(":", 1)[1])
-    return ""
-
-
-def _extract_from_tables(pdf: pdfplumber.PDF) -> dict[str, str]:
-    fields = {
-        "autuado": "",
-        "infracao": "",
-        "dispositivo_legal_transgredido": "",
-        "local_constatacao": "",
-    }
-    labels = {
-        "autuado": "NOME RAZAO SOCIAL OU PESSOA FISICA",
-        "infracao": "ATO OU FATO CONSTITUTIVO DA INFRACAO",
-        "dispositivo_legal_transgredido": "DISPOSITIVO LEGAL TRANSGREDIDO",
-        "local_constatacao": "LOCAL DA CONSTATACAO DA INFRACAO ENDERECO COMPLETO",
-    }
-
-    for page in pdf.pages:
-        for table in page.extract_tables() or []:
-            for row in table or []:
-                local = ""
-                bairro = ""
-                for cell in row or []:
-                    if not cell:
-                        continue
-                    for key, label in labels.items():
-                        if fields[key]:
-                            continue
-                        value = _cell_value(cell, label)
-                        if value:
-                            if key == "local_constatacao":
-                                local = value
-                            else:
-                                fields[key] = value
-                    if local and not bairro:
-                        bairro = _cell_value(cell, "BAIRRO")
-                if local and not fields["local_constatacao"]:
-                    fields["local_constatacao"] = f"{local} - {bairro}" if bairro and bairro not in local else local
-    return fields
-
-
-def _regex_field(text: str, label: str, stop_labels: Iterable[str]) -> str:
-    stop = "|".join(stop_labels)
-    pattern = re.compile(
-        rf"{label}\s*:?\s*(.+?)(?=\n\s*(?:{stop})\s*:|\n\s*\d{{2}}\s+-|\Z)",
-        re.IGNORECASE | re.DOTALL,
-    )
-    match = pattern.search(text)
-    return _clean_value(match.group(1)) if match else ""
-
-
-def _extract_from_text(text: str) -> dict[str, str]:
-    return {
-        "autuado": _regex_field(
-            text,
-            r"NOME\s*\(RAZ[ÃA]O\s+SOCIAL\s+OU\s+PESSOA\s+F[ÍI]SICA\)",
-            ["NOME FANTASIA", "CNPJ/CPF", "CPF/CNPJ", "DML", "ATIVIDADE EXERCIDA"],
-        ),
-        "infracao": _regex_field(
-            text,
-            r"ATO\s+OU\s+FATO\s+CONSTITUTIVO\s+DA\s+INFRA[ÇC][ÃA]O",
-            ["DESCRI[ÇC][ÃA]O COMPLEMENTAR", "DISPOSITIVO LEGAL TRANSGREDIDO"],
-        ),
-        "dispositivo_legal_transgredido": _regex_field(
-            text,
-            r"DISPOSITIVO\s+LEGAL\s+TRANSGREDIDO",
-            [
-                "DATA DE VISTORIA",
-                "DADOS DO VE[ÍI]CULO",
-                "PELO PRESENTE",
-                "PRAZO PARA CUMPRIMENTO",
-                "LOCAL DA CONSTATA[ÇC][ÃA]O",
-            ],
-        ),
-        "local_constatacao": _regex_field(
-            text,
-            r"LOCAL\s+DA\s+CONSTATA[ÇC][ÃA]O\s+DA\s+INFRA[ÇC][ÃA]O\s*\(ENDERE[ÇC]O\s+COMPLETO\)",
-            [
-                "PENALIDADE",
-                "VALOR BASE",
-                "DETALHAMENTO DA MULTA",
-                "NA REINCID[ÊE]NCIA",
-            ],
-        ),
-    }
-
-
-# ---------- PDF do SIF novo (autos criados depois da migração) ----------
-# Duas colunas e nenhuma tabela: cada rótulo ("NOME/RAZÃO SOCIAL:") tem o valor logo abaixo, e
-# outro rótulo pode dividir a mesma linha. O valor de um campo é o recorte entre o seu rótulo, o
-# rótulo vizinho à direita e o próximo rótulo (ou cabeçalho de seção, "03 - TERMOS ...") abaixo.
-_ROTULO_NOVO = r"(?<![\wÀ-ú])[A-ZÀ-ÚÇ][A-ZÀ-ÚÇ0-9º()/$ .-]{2,}:"
-_SECAO_NOVO = r"\b\d\d - [A-ZÀ-ÚÇ]"
-# Rótulo de cada campo; varia com o tipo de documento (AI/AN, AT de interdição, AE de embargo, RO).
-_CAMPOS_NOVO = {
-    "autuado": re.compile(r"NOME/RAZÃO SOCIAL:"),
-    "infracao": re.compile(r"(DESCRIÇÃO DA INFRAÇÃO|ATO OU FATO CONSTITUTIVO D[AO] [A-ZÀ-ÚÇ ]+):"),
-    "local_constatacao": re.compile(r"LOCAL D[AE] (CONSTATAÇÃO|EXECUÇÃO):"),
-    "dispositivo_legal_transgredido": re.compile(r"DISPOSITIVO LEGAL TRANSGREDIDO:"),
-}
-# Parágrafo sem rótulo que o AT/AN põe logo abaixo do dispositivo: não faz parte dele.
-_FIM_DISPOSITIVO = re.compile(r"\s*PELO PRESENTE\b.*", re.IGNORECASE | re.DOTALL)
-# Relatório de orientação (RO): o assunto vem numa seção, não num rótulo.
-_MOTIVO_RO = re.compile(r"^\d\d - MOTIVO DA VISTORIA\s*\n(.+?)(?:\n\d\d - |\Z)", re.MULTILINE | re.DOTALL)
-
-
-def _eh_pdf_novo(pdf) -> bool:
-    return any(page.search("NOME/RAZÃO SOCIAL:") for page in pdf.pages[:1])
-
-
-def _extract_pdf_novo(pdf) -> dict[str, str]:
-    """Campos do PDF do SIF novo, em maiúsculas como os do legado."""
-    fields = dict.fromkeys(_CAMPOS_NOVO, "")
-    for page in pdf.pages:
-        rotulos = page.search(_ROTULO_NOVO, regex=True)
-        # As colunas são as posições onde começam pelo menos dois rótulos (esquerda e direita).
-        inicios = sorted({round(r["x0"]) for r in rotulos})
-        colunas = [x for x in inicios if sum(abs(r["x0"] - x) < 3 for r in rotulos) >= 2]
-        if not colunas:
-            continue
-        rotulos = [r for r in rotulos if any(abs(r["x0"] - x) < 3 for x in colunas)]
-        # Cabeçalho de seção só na margem: "Lei 4253/85 - Art." no meio de um valor não conta.
-        secoes = [s for s in page.search(_SECAO_NOVO, regex=True) if s["x0"] < colunas[0] + 5]
-        for campo, nome in _CAMPOS_NOVO.items():
-            if fields[campo]:
-                continue
-            alvo = next((r for r in rotulos if nome.fullmatch(r["text"].strip())), None)
-            if alvo is None:
-                continue
-            vizinhos = [r["x0"] for r in rotulos if abs(r["top"] - alvo["top"]) < 3 and r["x0"] > alvo["x1"]]
-            direita = min(vizinhos, default=page.width) - 1
-            abaixo = [
-                r["top"]
-                for r in rotulos + secoes
-                if r["top"] > alvo["bottom"] + 1 and r["x0"] < direita and r["x1"] > alvo["x0"]
-            ]
-            fundo = min(abaixo, default=page.height)
-            if fundo - alvo["bottom"] < 2:
-                continue
-            recorte = page.crop((max(alvo["x0"] - 1, 0), alvo["bottom"] + 0.5, direita, fundo - 0.5))
-            valor = recorte.extract_text() or ""
-            if campo == "dispositivo_legal_transgredido":
-                valor = _FIM_DISPOSITIVO.sub("", valor)
-            fields[campo] = re.sub(r"\s+", " ", valor).strip(" ,").upper()
-    if not fields["infracao"]:
-        texto = "\n".join(page.extract_text() or "" for page in pdf.pages)
-        motivo = _MOTIVO_RO.search(texto)
-        if motivo:
-            fields["infracao"] = re.sub(r"\s+", " ", motivo.group(1)).strip().upper()
-    return fields
-
-
-def _first_lei(dispositivo: str) -> str:
-    match = re.search(r"\bLEI\s+\d+[\./]\d+\b", dispositivo or "", re.IGNORECASE)
-    return re.sub(r"\s+", " ", match.group(0).upper()).strip() if match else ""
-
-
 def _parse_auto_pdf(content: bytes) -> AutoInfo:
-    with pdfplumber.open(io.BytesIO(content)) as pdf:
-        if _eh_pdf_novo(pdf):
-            fields = _extract_pdf_novo(pdf)
-        else:
-            text = "\n".join(page.extract_text() or "" for page in pdf.pages)
-            fields = _extract_from_tables(pdf)
-            fallback = _extract_from_text(text)
-            for key, value in fallback.items():
-                fields[key] = fields[key] or value
-
-    dispositivo = fields["dispositivo_legal_transgredido"]
+    """Campos do PDF do auto (SIF legado ou novo), lidos pelo pacote autos_pbh."""
+    dados = ler_auto(content)
     return AutoInfo(
         numero="",
         idn="",
         tipo="",
-        autuado=fields["autuado"],
-        infracao=fields["infracao"],
-        dispositivo_legal_transgredido=dispositivo,
-        local_constatacao=fields["local_constatacao"],
-        lei=_first_lei(dispositivo),
+        autuado=dados.autuado,
+        infracao=dados.infracao,
+        dispositivo_legal_transgredido=dados.dispositivo_legal_transgredido,
+        local_constatacao=dados.local_constatacao,
+        lei=dados.lei,
         pdf_encontrado=True,
     )
 
