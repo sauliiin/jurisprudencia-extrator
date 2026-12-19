@@ -11,7 +11,7 @@ from autos_pbh.modelos import DadosAuto, Formato, RelatorioVistoria
 from autos_pbh.nomes import MARCADOR, ocultar_nomes, padrao_nome
 from autos_pbh.relatorio import ler_relatorio_vistoria
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 __all__ = [
     "MARCADOR",

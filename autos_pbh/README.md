@@ -23,6 +23,8 @@ if auto.reconhecido:
     print(auto.numero_auto, auto.data_lavratura, auto.prazo_defesa_dias, auto.lei)
 
 relatorio = ler_relatorio_vistoria(pdf_do_relatorio)
+print(relatorio.fiscal_responsavel, relatorio.consideracoes_fiscais)
+# Para exibir sem os nomes dos fiscais:
 consideracoes = ocultar_nomes(relatorio.consideracoes_fiscais, relatorio.nomes_fiscais)
 ```
 
@@ -35,14 +37,20 @@ consideracoes = ocultar_nomes(relatorio.consideracoes_fiscais, relatorio.nomes_f
 | `prazo_defesa_dias` | Prazo de defesa impresso no auto; `None` no RO |
 | `prazo_cumprimento_dias` | Prazo para cumprimento das exigências; só no auto de notificação (AN); 0 quando é "Imediato" |
 
-`ler_relatorio_vistoria` devolve as considerações fiscais, os autos lavrados na vistoria e,
-apenas para ocultação, os nomes dos fiscais e do contato.
+`ler_relatorio_vistoria` lê o relatório dos dois sistemas e devolve as considerações fiscais, o
+fiscal responsável, os nomes de todos os fiscais, o contato e os autos lavrados na vistoria.
+
+| Campo de `RelatorioVistoria` | SIF legado | SIF novo |
+|---|---|---|
+| `consideracoes_fiscais` | Seção "Considerações Fiscais", sem o cabeçalho e o rodapé repetidos em cada página | Seção "08 — CONSIDERAÇÕES FISCAIS", sem o título e a data de impressão de cada página |
+| `fiscal_responsavel` | Abaixo de `BM - NOME DO FISCAL:`, só o nome: "117468-X - NOME" ou "NOME" viram "NOME" | Abaixo de `FISCAL RESPONSÁVEL PELO ATENDIMENTO`, sem a coluna "Local de trabalho" |
+| `nome_contato` | Abaixo de `Contato:` | — |
 
 ## Privacidade
 
 - A leitura é feita em memória: nada é gravado em disco nem registrado em log.
-- As considerações voltam como estão no PDF. Quem usa o resultado oculta os nomes antes de
-  exibir o texto. `ocultar_nomes` troca o nome completo por `XXXXXX` sem diferenciar caixa,
+- As considerações voltam como estão no PDF, com os nomes. Quem precisa exibi-las sem os
+  fiscais usa `ocultar_nomes`. `ocultar_nomes` troca o nome completo por `XXXXXX` sem diferenciar caixa,
   acento e pontuação; menções parciais ("o fiscal Marco") ficam para a revisão humana.
 - Os testes usam PDFs sintéticos, gerados no próprio teste com dados fictícios.
 
@@ -55,7 +63,7 @@ apenas para ocultação, os nomes dos fiscais e do contato.
 ## Instalação
 
 ```bash
-pip install "autos-pbh @ git+https://github.com/sauliiin/jurisprudencia-extrator@autos-pbh-v0.1.0#subdirectory=autos_pbh"
+pip install "autos-pbh @ git+https://github.com/sauliiin/jurisprudencia-extrator@autos-pbh-v0.3.0#subdirectory=autos_pbh"
 ```
 
 ## Desenvolvimento

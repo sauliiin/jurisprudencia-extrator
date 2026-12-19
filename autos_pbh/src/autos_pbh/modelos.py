@@ -41,14 +41,16 @@ class DadosAuto:
 
 @dataclass(frozen=True, slots=True)
 class RelatorioVistoria:
-    """Campos do relatório de vistoria que acompanha o auto.
+    """Campos do relatório de vistoria que acompanha o auto (SIF legado ou novo).
 
-    ``nomes_fiscais`` e ``nome_contato`` servem só para ocultar esses nomes nas considerações:
-    o nome do fiscal nunca entra no voto, e o contato costuma ser o denunciante.
+    ``fiscal_responsavel`` é o fiscal que atendeu a vistoria, só o nome (sem a matrícula do
+    legado); ``nomes_fiscais`` traz todos os fiscais do relatório. O contato costuma ser o
+    denunciante.
     """
 
     reconhecido: bool
     consideracoes_fiscais: str = ""
+    fiscal_responsavel: str = ""
     nomes_fiscais: tuple[str, ...] = ()
     nome_contato: str = ""
     autos_lavrados: tuple[str, ...] = ()
