@@ -45,6 +45,7 @@ def test_campos_das_celulas_da_tabela() -> None:
     assert auto.data_lavratura == date(2026, 4, 29)
     # o prazo de defesa, e não o de cumprimento das exigências
     assert auto.prazo_defesa_dias == 45
+    assert auto.prazo_cumprimento_dias == 30
 
 
 def test_data_de_vistoria_por_extenso() -> None:

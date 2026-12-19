@@ -35,4 +35,5 @@ def ler_auto(conteudo: bytes) -> DadosAuto:
         local_constatacao=campos["local_constatacao"],
         data_lavratura=ler_data(campos["data"]),
         prazo_defesa_dias=ler_dias(campos["prazo"]),
+        prazo_cumprimento_dias=ler_dias(campos.get("cumprimento", "")),
     )

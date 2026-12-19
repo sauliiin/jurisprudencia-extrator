@@ -24,6 +24,8 @@ _CAMPOS = {
     # "DATA DA CONSTATAÇÃO" nos autos; "DATA DA VISTORIA" no relatório de orientação.
     "data": re.compile(r"DATA DA (CONSTATAÇÃO|VISTORIA):"),
     "prazo": re.compile(r"PRAZO PARA DEFESA CONTRA ESTE DOCUMENTO:"),
+    # Só no auto de notificação (AN).
+    "cumprimento": re.compile(r"PRAZO PARA (O )?CUMPRIMENTO( DAS? EXIGÊNCIAS?)?:"),
 }
 # Parágrafo sem rótulo que o AT/AN põe logo abaixo do dispositivo: não faz parte dele.
 _FIM_DISPOSITIVO = re.compile(r"\s*PELO PRESENTE\b.*", re.IGNORECASE | re.DOTALL)
@@ -51,7 +53,7 @@ def _recorte(pagina: Page, alvo: dict[str, Any], rotulos: list[dict[str, Any]], 
 
 
 def ler(pdf: PDF, texto: str) -> dict[str, str]:
-    """Campos do auto, em maiúsculas como os do legado (``data`` e ``prazo`` ainda sem conversão)."""
+    """Campos do auto, em maiúsculas como os do legado (``data`` e os prazos ainda sem conversão)."""
     campos = dict.fromkeys(_CAMPOS, "")
     for pagina in pdf.pages:
         rotulos = pagina.search(_ROTULO, regex=True)

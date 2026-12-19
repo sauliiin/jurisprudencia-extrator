@@ -23,6 +23,7 @@ _ROTULOS = {
 }
 _ROTULO_DATA = "DATA DE VISTORIA"
 _ROTULOS_PRAZO = ("PRAZO PARA RECURSO", "PRAZO PARA DEFESA")
+_ROTULO_CUMPRIMENTO = "PRAZO PARA CUMPRIMENTO"
 _DATA_NO_TEXTO = re.compile(r"DATA DE VISTORIA\s*:(.{0,200})", re.IGNORECASE | re.DOTALL)
 
 
@@ -38,8 +39,8 @@ def _valor_da_celula(celula: str, rotulo: str) -> str:
 
 
 def campos_das_tabelas(pdf: PDF) -> dict[str, str]:
-    """Os quatro campos de texto, a data da vistoria e o prazo de defesa, lidos das células."""
-    campos = dict.fromkeys((*CAMPOS, "data", "prazo"), "")
+    """Os quatro campos de texto, a data da vistoria e os prazos (defesa e cumprimento), lidos das células."""
+    campos = dict.fromkeys((*CAMPOS, "data", "prazo", "cumprimento"), "")
     for pagina in pdf.pages:
         for tabela in pagina.extract_tables() or []:
             for linha in tabela or []:
@@ -61,6 +62,7 @@ def campos_das_tabelas(pdf: PDF) -> dict[str, str]:
                     campos["data"] = campos["data"] or _valor_da_celula(celula, _ROTULO_DATA)
                     for rotulo in _ROTULOS_PRAZO:
                         campos["prazo"] = campos["prazo"] or _valor_da_celula(celula, rotulo)
+                    campos["cumprimento"] = campos["cumprimento"] or _valor_da_celula(celula, _ROTULO_CUMPRIMENTO)
                 if local and not campos["local_constatacao"]:
                     com_bairro = bairro and bairro not in local
                     campos["local_constatacao"] = f"{local} - {bairro}" if com_bairro else local
@@ -113,10 +115,10 @@ def campos_do_texto(texto: str) -> dict[str, str]:
 
 
 def ler(pdf: PDF, texto: str) -> dict[str, str]:
-    """Campos do auto legado, em texto (``data`` e ``prazo`` ainda sem conversão).
+    """Campos do auto legado, em texto (``data`` e os prazos ainda sem conversão).
 
-    As tabelas primeiro, o texto corrido no que faltar. O prazo só é lido da tabela: no texto
-    corrido, ele divide a linha com o prazo de cumprimento e não dá para separar os dois.
+    As tabelas primeiro, o texto corrido no que faltar. Os prazos só são lidos da tabela: no texto
+    corrido, o de defesa divide a linha com o de cumprimento e não dá para separar os dois.
     """
     campos = campos_das_tabelas(pdf)
     for campo, valor in campos_do_texto(texto).items():

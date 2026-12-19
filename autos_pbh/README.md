@@ -33,6 +33,7 @@ consideracoes = ocultar_nomes(relatorio.consideracoes_fiscais, relatorio.nomes_f
 | `dispositivo_legal_transgredido`, `lei` | Dispositivo e a primeira lei citada nele (`LEI 9725/09`) |
 | `data_lavratura` | Data da constatação (SIF novo) ou da vistoria (legado e RO) |
 | `prazo_defesa_dias` | Prazo de defesa impresso no auto; `None` no RO |
+| `prazo_cumprimento_dias` | Prazo para cumprimento das exigências; só no auto de notificação (AN) |
 
 `ler_relatorio_vistoria` devolve as considerações fiscais, os autos lavrados na vistoria e,
 apenas para ocultação, os nomes dos fiscais e do contato.

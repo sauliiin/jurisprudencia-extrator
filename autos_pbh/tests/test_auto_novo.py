@@ -69,6 +69,35 @@ def test_auto_de_infracao_por_coluna(com_iptu: bool) -> None:
     assert auto.lei == "LEI 4253/85"
     assert auto.data_lavratura == date(2026, 9, 10)
     assert auto.prazo_defesa_dias == 15
+    # auto de infração não tem prazo para cumprimento
+    assert auto.prazo_cumprimento_dias is None
+
+
+def test_auto_de_notificacao_com_prazo_para_cumprimento() -> None:
+    pagina = Pagina()
+    for x, topo, texto in [
+        (259, 33, "AUTO DE NOTIFICAÇÃO 20260000001AN"),
+        (ESQ, 76, "NOME/RAZÃO SOCIAL:"),
+        (DIR, 76, "CPF/CNPJ:"),
+        (ESQ, 86, AUTUADO),
+        (ESQ, 119, "DATA DA CONSTATAÇÃO:"),
+        (ESQ, 129, "10/09/2026 13:59"),
+        (ESQ, 189, "DESCRIÇÃO DA INFRAÇÃO:"),
+        (ESQ, 199, "Deixar de roçar o lote."),
+        (ESQ, 248, "DISPOSITIVO LEGAL TRANSGREDIDO:"),
+        (DIR, 248, "PRAZO PARA DEFESA CONTRA ESTE DOCUMENTO:"),
+        (ESQ, 258, "Lei 10534/12 - Art. 21"),
+        (DIR, 258, "15 dias"),
+        (ESQ, 275, "PRAZO PARA CUMPRIMENTO DAS EXIGÊNCIAS:"),
+        (ESQ, 285, "30 dias"),
+        (ESQ, 300, "04 - PENALIDADE IMPOSTA"),
+    ]:
+        pagina.texto(x, topo, texto)
+    auto = ler_auto(montar_pdf(pagina))
+
+    assert auto.numero_auto == "20260000001AN"
+    assert auto.prazo_defesa_dias == 15
+    assert auto.prazo_cumprimento_dias == 30
 
 
 def test_auto_de_interdicao_sem_o_paragrafo_abaixo_do_dispositivo() -> None:

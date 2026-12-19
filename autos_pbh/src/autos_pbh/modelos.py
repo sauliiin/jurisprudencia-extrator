@@ -19,7 +19,8 @@ class DadosAuto:
 
     ``data_lavratura`` é a data da constatação (SIF novo) ou da vistoria (SIF legado e relatório
     de orientação). ``prazo_defesa_dias`` é o prazo impresso no próprio auto, que as Juntas
-    aplicam; o relatório de orientação não tem prazo.
+    aplicam; o relatório de orientação não tem prazo. ``prazo_cumprimento_dias`` é o prazo para
+    cumprimento das exigências, que só o auto de notificação (AN) tem.
     """
 
     formato: Formato
@@ -31,6 +32,7 @@ class DadosAuto:
     local_constatacao: str = ""
     data_lavratura: date | None = None
     prazo_defesa_dias: int | None = None
+    prazo_cumprimento_dias: int | None = None
 
     @property
     def reconhecido(self) -> bool:
