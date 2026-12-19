@@ -61,6 +61,13 @@ def ler_dias(texto: str) -> int | None:
     return int(achado.group(1)) if achado else None
 
 
+def ler_prazo_cumprimento(texto: str) -> int | None:
+    """Prazo para cumprimento das exigências: "30 DIA(S)", "15 dias" ou "Imediato" (0 dia)."""
+    if re.search(r"\bIMEDIAT", texto or "", re.IGNORECASE):
+        return 0
+    return ler_dias(texto)
+
+
 def numero_do_auto(texto: str) -> str:
     """Primeiro número de auto do texto; no cabeçalho do PDF, é o do próprio auto."""
     achado = NUMERO_AUTO.search(texto or "")

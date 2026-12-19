@@ -73,31 +73,44 @@ def test_auto_de_infracao_por_coluna(com_iptu: bool) -> None:
     assert auto.prazo_cumprimento_dias is None
 
 
-def test_auto_de_notificacao_com_prazo_para_cumprimento() -> None:
+@pytest.mark.parametrize(("impresso", "dias"), [("Imediato", 0), ("30 dias", 30)])
+def test_auto_de_notificacao_com_prazo_para_cumprimento(impresso: str, dias: int) -> None:
+    # Layout do AN do SIF novo: exigências à direita do dispositivo; os dois prazos lado a lado.
     pagina = Pagina()
     for x, topo, texto in [
         (259, 33, "AUTO DE NOTIFICAÇÃO 20260000001AN"),
+        (ESQ, 60, "01 - IDENTIFICAÇÃO DO AUTUADO"),
         (ESQ, 76, "NOME/RAZÃO SOCIAL:"),
         (DIR, 76, "CPF/CNPJ:"),
         (ESQ, 86, AUTUADO),
+        (DIR, 86, "00.000.000/0001-00"),
+        (ESQ, 103, "02 - DADOS DA VISTORIA"),
         (ESQ, 119, "DATA DA CONSTATAÇÃO:"),
-        (ESQ, 129, "10/09/2026 13:59"),
+        (DIR, 119, "DOCUMENTO DE ORIGEM:"),
+        (ESQ, 129, "16/09/2026 10:00"),
+        (DIR, 129, "20260000002"),
+        (ESQ, 172, "03 - TERMOS DA NOTIFICAÇÃO"),
         (ESQ, 189, "DESCRIÇÃO DA INFRAÇÃO:"),
-        (ESQ, 199, "Deixar de roçar o lote."),
+        (DIR, 189, "DETALHAMENTO RELACIONADO:"),
+        (ESQ, 199, "Utilizar passeio como estacionamento de veículo."),
+        (DIR, 199, "Detalhamento único."),
         (ESQ, 248, "DISPOSITIVO LEGAL TRANSGREDIDO:"),
-        (DIR, 248, "PRAZO PARA DEFESA CONTRA ESTE DOCUMENTO:"),
-        (ESQ, 258, "Lei 10534/12 - Art. 21"),
-        (DIR, 258, "15 dias"),
-        (ESQ, 275, "PRAZO PARA CUMPRIMENTO DAS EXIGÊNCIAS:"),
-        (ESQ, 285, "30 dias"),
-        (ESQ, 300, "04 - PENALIDADE IMPOSTA"),
+        (DIR, 248, "PELO PRESENTE FICA O NOTIFICADO OBRIGADO A SEGUIR AS SEGUINTES EXIGÊNCIAS:"),
+        (ESQ, 258, "Lei 8616/03 - Arts. 15, caput e 19"),
+        (DIR, 258, "Deixar de utilizar o passeio como estacionamento."),
+        (ESQ, 282, "PRAZO PARA CUMPRIMENTO DAS EXIGÊNCIAS:"),
+        (DIR, 282, "PRAZO PARA DEFESA CONTRA ESTE DOCUMENTO:"),
+        (ESQ, 292, impresso),
+        (DIR, 292, "45 dias"),
+        (ESQ, 310, "04 - PENALIDADES A QUE ESTARÁ SUJEITO PELO NÃO CUMPRIMENTO DESTA NOTIFICAÇÃO"),
     ]:
         pagina.texto(x, topo, texto)
     auto = ler_auto(montar_pdf(pagina))
 
     assert auto.numero_auto == "20260000001AN"
-    assert auto.prazo_defesa_dias == 15
-    assert auto.prazo_cumprimento_dias == 30
+    assert auto.dispositivo_legal_transgredido == "LEI 8616/03 - ARTS. 15, CAPUT E 19"
+    assert auto.prazo_defesa_dias == 45
+    assert auto.prazo_cumprimento_dias == dias
 
 
 def test_auto_de_interdicao_sem_o_paragrafo_abaixo_do_dispositivo() -> None:

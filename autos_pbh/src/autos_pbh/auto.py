@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from autos_pbh import legado, novo
 from autos_pbh._pdf import abrir
-from autos_pbh._texto import ler_data, ler_dias, numero_do_auto, primeira_lei
+from autos_pbh._texto import ler_data, ler_dias, ler_prazo_cumprimento, numero_do_auto, primeira_lei
 from autos_pbh.modelos import DadosAuto, Formato
 
 # Um auto tem uma ou duas páginas; mais que isso não é auto.
@@ -35,5 +35,5 @@ def ler_auto(conteudo: bytes) -> DadosAuto:
         local_constatacao=campos["local_constatacao"],
         data_lavratura=ler_data(campos["data"]),
         prazo_defesa_dias=ler_dias(campos["prazo"]),
-        prazo_cumprimento_dias=ler_dias(campos.get("cumprimento", "")),
+        prazo_cumprimento_dias=ler_prazo_cumprimento(campos.get("cumprimento", "")),
     )

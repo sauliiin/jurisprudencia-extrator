@@ -20,7 +20,7 @@ class DadosAuto:
     ``data_lavratura`` é a data da constatação (SIF novo) ou da vistoria (SIF legado e relatório
     de orientação). ``prazo_defesa_dias`` é o prazo impresso no próprio auto, que as Juntas
     aplicam; o relatório de orientação não tem prazo. ``prazo_cumprimento_dias`` é o prazo para
-    cumprimento das exigências, que só o auto de notificação (AN) tem.
+    cumprimento das exigências, que só o auto de notificação (AN) tem; 0 quando é "Imediato".
     """
 
     formato: Formato
