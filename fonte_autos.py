@@ -30,6 +30,10 @@ class ErroFonteAutos(RuntimeError):
     """Acesso à fonte recusado ou impossível: sem ele nenhuma consulta funciona."""
 
 
+class ErroAcessoRecusado(ErroFonteAutos):
+    """Credencial ausente ou recusada: tentar de novo não resolve e pode bloquear o usuário."""
+
+
 class FonteDeAutos(Protocol):
     def entrar(self) -> None: ...
 

@@ -56,12 +56,13 @@ from baixar_e_organizar_por_ato import (
     motivo_documento_de_sessao_nao_decisao,
 )
 from caminhos import no_site
-from fonte_autos import ErroFonteAutos, FonteDeAutos, carregar_fonte
+from fonte_autos import ErroAcessoRecusado, ErroFonteAutos, FonteDeAutos, carregar_fonte
 
 MARCO_DEFAULT = "marco_atualizacao.json"
 # Motivo antigo (antes de buscar no SIF novo): essas decisões são reprocessadas uma vez.
 MOTIVO_FORA_DO_LEGADO = "autos fora do SIF legado"
 MOTIVO_SEM_PDF = "autos sem PDF no SIF (nem no legado nem no novo)"
+SAIDA_ACESSO_RECUSADO = 3  # código de saída que aws/tarefa_diaria.sh não repete
 TENTATIVAS_SIF = 4  # por auto, com pausas de 2, 4 e 8 s; depois a decisão fica para a próxima rodada
 PUBLIC_DRIVE_FIELDS = (
     "drive_file_id_publico",
@@ -1292,7 +1293,8 @@ def main() -> int:
     except ErroFonteAutos as exc:
         store.close()
         print(exc)
-        return 2
+        # A tarefa diária repete a etapa mais tarde, menos quando a senha foi recusada.
+        return SAIDA_ACESSO_RECUSADO if isinstance(exc, ErroAcessoRecusado) else 2
 
     print(f"Arquivos selecionados : {len(items)}")
     print(f"Votos brutos          : {resolve(args.votos_brutos)}")

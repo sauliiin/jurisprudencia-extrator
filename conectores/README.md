@@ -4,7 +4,7 @@ O pipeline pega o PDF de cada auto de infração numa **fonte de autos** (`fonte
 conector é um módulo nesta pasta com uma função `criar_fonte()` que devolve um objeto com:
 
 ```python
-def entrar(self) -> None: ...  # login; acesso recusado: ErroFonteAutos
+def entrar(self) -> None: ...  # login; senha recusada: ErroAcessoRecusado; outra falha: ErroFonteAutos
 def pdf_do_auto(self, auto: str) -> bytes | None: ...  # None = a fonte não tem esse auto
 ```
 

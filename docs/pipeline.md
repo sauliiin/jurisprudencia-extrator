@@ -612,4 +612,7 @@ infração acessíveis pelo site (gravam em `site_publico/Autos/` da pasta do si
   índice (com o erro e quantas vezes já falhou) e o pipeline segue: o resto é
   publicado e a decisão pendente é tentada de novo na rodada seguinte. Na tarefa
   diária, o índice vai para o S3, então a pendência passa de um dia para o outro.
+- Na tarefa diária da AWS, se o extrator falhar, ele roda de novo depois de 30 minutos, até 3 vezes
+  (`TENTATIVAS_EXTRATOR` e `ESPERA_EXTRATOR`, em segundos). Senha recusada na fonte de autos
+  (`ErroAcessoRecusado`, código de saída 3) não se repete, para não bloquear o usuário.
 - Para incluir novos formatos em um índice já salvo, use `--refresh-index`.

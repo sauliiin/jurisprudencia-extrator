@@ -6,6 +6,9 @@
 #      deploy do site troca a versão sem tirá-lo do ar); sem nada novo, não há commit nem deploy;
 #   4. devolve o estado ao S3. Se algo falhar antes, o estado fica como estava e a próxima rodada refaz.
 #
+# Se o extrator falhar (SIF ou Drive fora do ar), espera ESPERA_EXTRATOR segundos e tenta de novo, até
+# TENTATIVAS_EXTRATOR vezes no total. Senha recusada não se repete, para não bloquear o usuário.
+#
 # Variáveis: ESTADO_S3 (s3://bucket/prefixo), PARAMETROS_SSM (prefixo dos parâmetros), REPO_SITE
 # (dono/repositório), GIT_NOME e GIT_EMAIL (autor dos commits).
 # Testes: SEM_PUBLICAR=1 faz o commit sem push e não grava o estado; ESTADO_DIR=/pasta usa uma pasta
@@ -53,6 +56,26 @@ with open("marco_atualizacao.json", encoding="utf-8") as arquivo:
 EOF
   )
   [ "$resposta" != "igual" ]
+}
+
+# O extrator retoma de onde parou, então repetir só refaz o que faltou.
+rodar_extrator() {
+  local total="${TENTATIVAS_EXTRATOR:-3}" espera="${ESPERA_EXTRATOR:-1800}" tentativa status
+  for ((tentativa = 1; ; tentativa++)); do
+    status=0
+    SITE_DIR="$SITE" ./atualizar.sh || status=$?
+    if [ "$status" -eq 0 ]; then return 0; fi
+    if [ "$status" -eq 3 ]; then  # SAIDA_ACESSO_RECUSADO, em preparar_acervo_publico.py
+      echo "[erro] acesso ao SIF recusado: sem nova tentativa. Confira usuário e senha."
+      return "$status"
+    fi
+    if [ "$tentativa" -ge "$total" ]; then
+      echo "[erro] o extrator falhou nas $total tentativas (código $status)."
+      return "$status"
+    fi
+    echo "[aviso] o extrator falhou (código $status); tentativa $((tentativa + 1)) de $total em $((espera / 60)) min."
+    sleep "$espera"
+  done
 }
 
 echo "== Segredos"
@@ -162,7 +185,7 @@ rm -rf "$SITE"
 git clone -q --depth 1 "https://github.com/$REPO_SITE.git" "$SITE"
 
 echo "== Extrator"
-SITE_DIR="$SITE" ./atualizar.sh
+rodar_extrator
 
 echo "== Entendimento das Juntas"
 cd "$SITE"

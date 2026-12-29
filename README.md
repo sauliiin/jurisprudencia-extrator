@@ -126,7 +126,8 @@ flowchart LR
 - **Rodada** ([aws/tarefa_diaria.sh](aws/tarefa_diaria.sh)): traz o estado do S3, roda o extrator
   e, se o acervo mudou, retreina a IA do site e publica com `git push`; o deploy do site troca a
   versão sem tirá-lo do ar. Dia sem novidade não gera commit nem deploy. O estado só volta ao S3
-  depois de publicar: se algo falhar, a próxima rodada refaz.
+  depois de publicar: se algo falhar, a próxima rodada refaz. Se o extrator falhar (SIF ou Drive
+  instável), a tarefa espera 30 minutos e tenta de novo, até 3 vezes; senha recusada não se repete.
 - **Infraestrutura como código** ([aws/tarefa_diaria.yaml](aws/tarefa_diaria.yaml), CloudFormation):
   ECR, bucket versionado e criptografado (só HTTPS), cluster, agenda e alerta. A tarefa só lê os
   próprios parâmetros e só escreve no próprio bucket; a agenda só pode iniciar essa tarefa; o push
